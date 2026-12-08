@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
+
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/Database/ClickHouse"
+      - "/Database/CockroachDB"
+      - "/Database/Databricks"
+      - "/Database/IBMDB2"
+      - "/Database/MYSQL"
+      - "/Database/MariaDB"
+      - "/Database/MongoDB"
+      - "/Database/Oracle"
+      - "/Database/PostgreSQL"
+      - "/Database/Redis"
+      - "/Database/Snowflake"
+      - "/Database/SqlServer"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10

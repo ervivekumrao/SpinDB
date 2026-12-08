@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
+
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static Analysis & Syntax Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate shell script syntax
+        run: |
+          bash -n bin/spinctl
+          while IFS= read -r script; do
+            bash -n "${script}"
+          done < <(find . -name "*.sh" -not -path "*/.git/*" -not -path "*/build*")
+
+      - name: Validate Python syntax (Web Studio)
+        run: python3 -m py_compile studio/server.py
+
+      - name: Verify SPDX license headers
+        run: |
+          failed=0
+          while IFS= read -r file; do
+            if ! grep -q "SPDX-License-Identifier" "${file}"; then
+              echo "::error file=${file}::Missing SPDX-License-Identifier header"
+              failed=1
+            fi
+          done < <(find . \( -name "*.sh" -o -name "*.sql" -o -name "Dockerfile" -o -path "./bin/spinctl" -o -path "./studio/server.py" \) -not -path "*/.git/*" -not -path "*/build*")
+          exit "${failed}"
+
+      - name: Run ShellCheck (blocking on errors)
+        run: shellcheck -S error -e SC1091 bin/spinctl lib/*.sh
+
+      - name: Run ShellCheck (advisory warnings)
+        continue-on-error: true
+        run: shellcheck -e SC1091 bin/spinctl lib/*.sh
+
+  unit-and-smoke:
+    name: Unit & Smoke Tests
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure scripts are executable
+        run: chmod +x bin/spinctl tests/*.sh tests/unit/*.sh tests/integration/*.sh
+
+      - name: Run pre-flight check
+        run: make preflight
+
+      - name: Run unit tests
+        run: make test-unit
+
+      - name: Run smoke tests
+        run: make test-smoke
+
+  integration:
+    name: Live Container & Concurrency Integration Tests
+    needs: unit-and-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
+      - name: Ensure scripts are executable
+        run: chmod +x bin/spinctl tests/*.sh tests/unit/*.sh tests/integration/*.sh
+
+      - name: Verify container runtime preflight
+        run: |
+          ./bin/spinctl --preflight
+          if docker info >/dev/null 2>&1; then
+            ./bin/spinctl -e docker --preflight
+          fi
+
+      - name: Run enterprise live integration tests
+        run: timeout 180 ./tests/integration/enterprise_live_test.sh
+
+      - name: Run high-concurrency production tests
+        run: timeout 240 ./tests/integration/high_concurrency_production_test.sh
