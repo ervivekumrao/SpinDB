@@ -11,13 +11,17 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
   <!-- INITIAL_DATA -->
   <style>
     :root {
-      --bg-primary: #0f172a;
-      --bg-secondary: #1e293b;
-      --bg-tertiary: #334155;
-      --bg-accent: #1e293b;
-      --border-color: #334155;
+      --bg-primary: #090e1a;
+      --bg-secondary: #111827;
+      --bg-elevated: #182235;
+      --bg-tertiary: #1f2937;
+      --bg-accent: #131c2e;
+      --surface-hover: #243247;
+      --border-color: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
       --border-focus: #38bdf8;
-      --text-primary: #f8fafc;
+      --text-primary: #f1f5f9;
+      --text-strong: #ffffff;
       --text-secondary: #94a3b8;
       --text-muted: #64748b;
       --accent-blue: #0284c7;
@@ -27,77 +31,127 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       --accent-emerald: #059669;
       --accent-yellow: #f59e0b;
       --accent-red: #ef4444;
-      --code-bg: #0b1120;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --code-bg: #070b14;
+      --shadow-card: 0 8px 24px -6px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.03) inset;
+      --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: var(--font-sans);
-      background-color: var(--bg-primary);
+      background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.05), transparent 40%), var(--bg-primary);
       color: var(--text-primary);
       height: 100vh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     }
+
+    /* Subtle Custom Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.22);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.4); border: 2px solid transparent; background-clip: padding-box; }
 
     /* Header */
     header {
-      background-color: var(--bg-secondary);
+      background: rgba(17, 24, 39, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border-color);
-      padding: 10px 20px;
+      padding: 0 20px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 56px;
+      height: 58px;
       flex-shrink: 0;
+      z-index: 20;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       font-weight: 700;
-      font-size: 1.15rem;
-      color: var(--accent-cyan);
+      font-size: 1.08rem;
+      letter-spacing: -0.015em;
+      color: var(--text-strong);
     }
     .brand-icon {
-      font-size: 1.4rem;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.05rem;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(14, 165, 233, 0.08));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
     }
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
     button {
-      background-color: var(--accent-blue);
+      background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
       color: #fff;
-      border: none;
-      padding: 7px 14px;
-      border-radius: 6px;
-      font-size: 0.85rem;
-      font-weight: 500;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 7px 13px;
+      border-radius: var(--radius-md);
+      font-size: 0.82rem;
+      font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: all 0.15s ease;
+      transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
     }
-    button:hover { background-color: var(--accent-blue-hover); }
+    button:hover {
+      background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+      box-shadow: 0 4px 10px rgba(2, 132, 199, 0.28);
+    }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
     button.btn-secondary {
-      background-color: var(--bg-tertiary);
+      background: var(--bg-elevated);
       color: var(--text-primary);
+      border: 1px solid var(--border-color);
+      box-shadow: none;
     }
-    button.btn-secondary:hover { background-color: #475569; }
+    button.btn-secondary:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    }
     button.btn-success {
-      background-color: var(--accent-emerald);
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      border-color: rgba(16, 185, 129, 0.35);
     }
-    button.btn-success:hover { background-color: #047857; }
+    button.btn-success:hover {
+      background: linear-gradient(180deg, #059669 0%, #047857 100%);
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
+    }
     button.btn-danger {
-      background-color: #b91c1c;
+      background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+      border-color: rgba(239, 68, 68, 0.35);
     }
-    button.btn-danger:hover { background-color: #991b1b; }
+    button.btn-danger:hover {
+      background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%);
+      box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);
+    }
 
     /* Layout */
     .app-container {
@@ -108,7 +162,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
     /* Sidebar */
     .sidebar {
-      width: 320px;
+      width: 318px;
       background-color: var(--bg-secondary);
       border-right: 1px solid var(--border-color);
       display: flex;
@@ -118,10 +172,10 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .sidebar-header {
       padding: 12px 16px;
       border-bottom: 1px solid var(--border-color);
-      font-size: 0.82rem;
-      font-weight: 600;
+      font-size: 0.78rem;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--text-secondary);
       display: flex;
       justify-content: space-between;
@@ -130,13 +184,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
     /* Database Navigator Tree Styles */
     .tree-toolbar {
-      padding: 10px 10px 8px 10px;
-      font-size: 0.78rem;
+      padding: 12px 12px 10px 12px;
+      font-size: 0.76rem;
       border-bottom: 1px solid var(--border-color);
-      background-color: rgba(15, 23, 42, 0.5);
+      background-color: var(--bg-accent);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
     }
     .tree-toolbar-header {
       display: flex;
@@ -144,7 +198,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       align-items: center;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       color: var(--text-secondary);
     }
     .tree-actions {
@@ -152,13 +206,15 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       gap: 5px;
     }
     .tree-btn {
-      background: var(--bg-tertiary);
+      background: var(--bg-elevated);
       border: 1px solid var(--border-color);
       color: var(--text-secondary);
       cursor: pointer;
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 0.75rem;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      box-shadow: none;
       transition: all 0.15s ease;
     }
     .tree-btn:hover {
@@ -176,21 +232,21 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       width: 100%;
       background: var(--bg-primary);
       border: 1px solid var(--border-color);
-      color: #f8fafc;
-      font-size: 0.76rem;
-      padding: 5px 22px 5px 25px;
-      border-radius: 4px;
+      color: var(--text-primary);
+      font-size: 0.78rem;
+      padding: 6px 24px 6px 28px;
+      border-radius: var(--radius-md);
       outline: none;
-      transition: all 0.15s ease;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .tree-filter-input:focus {
       border-color: var(--accent-cyan);
-      background: rgba(15, 23, 42, 0.95);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
     }
     .tree-filter-icon {
       position: absolute;
-      left: 7px;
-      font-size: 0.72rem;
+      left: 9px;
+      font-size: 0.74rem;
       color: var(--text-muted);
       pointer-events: none;
     }
@@ -201,19 +257,22 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       border: none;
       color: var(--text-muted);
       cursor: pointer;
-      font-size: 0.7rem;
-      padding: 0;
+      font-size: 0.72rem;
+      padding: 2px;
       line-height: 1;
+      box-shadow: none;
     }
     .tree-filter-clear:hover {
-      color: #fff;
+      background: none;
+      color: var(--text-strong);
+      box-shadow: none;
     }
     .tree-view {
       list-style: none;
       overflow-y: auto;
       flex: 1;
-      padding: 8px 6px;
-      font-size: 0.84rem;
+      padding: 8px;
+      font-size: 0.83rem;
     }
     .tree-node {
       margin-bottom: 3px;
@@ -222,20 +281,21 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       display: flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 8px;
-      border-radius: 5px;
+      padding: 6px 9px;
+      border-radius: var(--radius-md);
       cursor: pointer;
-      transition: background-color 0.15s ease;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
       color: var(--text-primary);
       position: relative;
+      border-left: 3px solid transparent;
     }
     .tree-row:hover {
-      background-color: var(--bg-tertiary);
+      background-color: var(--surface-hover);
     }
     .tree-row.active {
-      background: linear-gradient(90deg, #1e3a8a 0%, rgba(30, 58, 138, 0.6) 100%);
-      border-left: 3px solid #38bdf8;
-      color: #fff;
+      background: linear-gradient(90deg, rgba(14, 165, 233, 0.22) 0%, rgba(14, 165, 233, 0.06) 100%);
+      border-left-color: var(--accent-cyan);
+      color: var(--text-strong);
     }
     .tree-row-actions {
       display: none;
@@ -248,12 +308,12 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       display: flex;
     }
     .tree-mini-btn {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      color: #cbd5e1;
-      border-radius: 3px;
-      width: 20px;
-      height: 20px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-color);
+      color: var(--text-secondary);
+      border-radius: 5px;
+      width: 21px;
+      height: 21px;
       font-size: 0.72rem;
       display: inline-flex;
       align-items: center;
@@ -261,30 +321,31 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       cursor: pointer;
       transition: all 0.15s ease;
       padding: 0;
+      box-shadow: none;
     }
     .tree-mini-btn:hover {
       background: var(--accent-blue);
-      border-color: #38bdf8;
+      border-color: var(--accent-cyan);
       color: #fff;
-      transform: scale(1.1);
+      transform: scale(1.06);
     }
     .tree-node.pending-node {
-      background: rgba(56, 189, 248, 0.05);
-      border: 1px dashed rgba(56, 189, 248, 0.3);
-      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.06);
+      border: 1px dashed rgba(56, 189, 248, 0.35);
+      border-radius: var(--radius-md);
       margin-bottom: 6px;
-      padding: 2px;
+      padding: 3px;
     }
     .tree-node.failed-node {
-      background: rgba(239, 68, 68, 0.06);
-      border: 1px solid rgba(239, 68, 68, 0.3);
-      border-radius: 6px;
+      background: rgba(239, 68, 68, 0.07);
+      border: 1px solid rgba(239, 68, 68, 0.32);
+      border-radius: var(--radius-md);
       margin-bottom: 6px;
-      padding: 2px;
+      padding: 3px;
     }
     .pending-log-preview {
       font-size: 0.72rem;
-      color: #94a3b8;
+      color: var(--text-secondary);
       font-family: var(--font-mono);
       padding: 2px 8px 4px 28px;
       white-space: nowrap;
@@ -293,7 +354,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       cursor: pointer;
     }
     .pending-log-preview:hover {
-      color: #38bdf8;
+      color: var(--accent-cyan);
       text-decoration: underline;
     }
     .tree-arrow {
@@ -302,7 +363,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.65rem;
+      font-size: 0.62rem;
       color: var(--text-muted);
       cursor: pointer;
       user-select: none;
@@ -326,15 +387,15 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       font-weight: 500;
     }
     .tree-engine-badge {
-      font-size: 0.64rem;
-      font-weight: 600;
+      font-size: 0.62rem;
+      font-weight: 700;
       text-transform: uppercase;
-      padding: 1px 5px;
-      border-radius: 3px;
+      padding: 2px 6px;
+      border-radius: 5px;
       background: rgba(56, 189, 248, 0.12);
-      color: #38bdf8;
-      border: 1px solid rgba(56, 189, 248, 0.25);
-      letter-spacing: 0.03em;
+      color: var(--accent-cyan);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      letter-spacing: 0.04em;
       flex-shrink: 0;
     }
     .tree-engine-badge.postgres { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-color: rgba(59, 130, 246, 0.3); }
@@ -345,22 +406,29 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .tree-engine-badge.clickhouse { background: rgba(234, 179, 8, 0.15); color: #facc15; border-color: rgba(234, 179, 8, 0.3); }
     .tree-engine-badge.mssql { background: rgba(99, 102, 241, 0.15); color: #818cf8; border-color: rgba(99, 102, 241, 0.3); }
     .tree-engine-badge.cockroach { background: rgba(168, 85, 247, 0.15); color: #c084fc; border-color: rgba(168, 85, 247, 0.3); }
-    .tree-engine-badge.snowflake { background: rgba(14, 165, 233, 0.15); color: #38bdf8; border-color: rgba(14, 165, 233, 0.3); }
+    .tree-engine-badge.snowflake,
+    .tree-engine-badge.duckdb { background: rgba(14, 165, 233, 0.15); color: #38bdf8; border-color: rgba(14, 165, 233, 0.3); }
     .tree-engine-badge.oracle { background: rgba(244, 63, 94, 0.15); color: #fb7185; border-color: rgba(244, 63, 94, 0.3); }
     .tree-engine-badge.pgvector { background: rgba(147, 51, 234, 0.15); color: #c084fc; border-color: rgba(147, 51, 234, 0.3); }
+    .tree-engine-badge.postgis { background: rgba(34, 197, 94, 0.15); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
+    .tree-engine-badge.timescaledb { background: rgba(251, 146, 60, 0.15); color: #fb923c; border-color: rgba(251, 146, 60, 0.3); }
+    .tree-engine-badge.db2 { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.3); }
+    .tree-engine-badge.databricks { background: rgba(249, 115, 22, 0.15); color: #fb923c; border-color: rgba(249, 115, 22, 0.3); }
     .tree-badge {
       font-size: 0.68rem;
-      padding: 1px 5px;
-      border-radius: 4px;
+      padding: 1px 6px;
+      border-radius: 5px;
       background-color: var(--bg-primary);
+      border: 1px solid var(--border-color);
       color: var(--accent-cyan);
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       flex-shrink: 0;
     }
     .tree-children {
-      margin-left: 18px;
-      border-left: 1px dashed var(--border-color);
-      padding-left: 6px;
+      margin-left: 17px;
+      border-left: 1px dashed var(--border-strong);
+      padding-left: 7px;
       display: none;
     }
     .tree-children.expanded {
@@ -368,31 +436,33 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     }
 
     .status-dot {
-      width: 7px;
-      height: 7px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background-color: var(--accent-red);
       display: inline-block;
       flex-shrink: 0;
-      margin-left: 3px;
+      margin-left: 2px;
     }
     .status-dot.online {
       background-color: var(--accent-green);
-      box-shadow: 0 0 7px rgba(16, 185, 129, 0.7);
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.75);
     }
     .engine-badge {
       font-size: 0.72rem;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background-color: var(--bg-primary);
+      padding: 3px 9px;
+      border-radius: 999px;
+      background-color: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.25);
       color: var(--accent-cyan);
       font-family: var(--font-mono);
-      font-weight: 500;
+      font-weight: 600;
     }
     .db-port {
       font-size: 0.75rem;
       color: var(--text-muted);
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
 
     /* View Switcher Tabs (Data / Structure / SQL) */
@@ -401,43 +471,49 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       align-items: center;
       justify-content: space-between;
       border-bottom: 1px solid var(--border-color);
-      padding-bottom: 10px;
-      margin-bottom: 6px;
+      padding-bottom: 12px;
+      margin-bottom: 4px;
       gap: 12px;
       flex-wrap: wrap;
     }
     .view-tabs {
-      display: flex;
-      gap: 6px;
-    }
-    .view-tab {
+      display: inline-flex;
+      gap: 4px;
+      padding: 3px;
       background-color: var(--bg-primary);
       border: 1px solid var(--border-color);
+      border-radius: 10px;
+    }
+    .view-tab {
+      background: transparent;
+      border: 1px solid transparent;
       color: var(--text-secondary);
-      padding: 6px 14px;
-      border-radius: 6px;
-      font-size: 0.85rem;
+      padding: 6px 13px;
+      border-radius: 7px;
+      font-size: 0.82rem;
       font-weight: 600;
       cursor: pointer;
       display: flex;
       align-items: center;
       gap: 6px;
+      box-shadow: none;
       transition: all 0.15s ease;
     }
     .view-tab:hover {
-      background-color: var(--bg-tertiary);
-      color: #fff;
+      background: var(--surface-hover);
+      color: var(--text-strong);
+      box-shadow: none;
     }
     .view-tab.active {
-      background-color: var(--accent-blue);
-      border-color: var(--accent-blue);
+      background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+      border-color: rgba(56, 189, 248, 0.4);
       color: #fff;
-      box-shadow: 0 2px 4px rgba(2, 132, 199, 0.4);
+      box-shadow: 0 2px 8px rgba(2, 132, 199, 0.35);
     }
     .key-badge {
       font-size: 0.72rem;
-      padding: 2px 6px;
-      border-radius: 4px;
+      padding: 2px 7px;
+      border-radius: 5px;
       background: rgba(234, 179, 8, 0.15);
       color: #facc15;
       border: 1px solid rgba(234, 179, 8, 0.3);
@@ -449,14 +525,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       font-size: 0.82rem;
     }
 
-
     /* Main Area */
     .main-content {
       flex: 1;
       display: flex;
       flex-direction: column;
       overflow-y: auto;
-      padding: 16px 20px;
+      padding: 18px 22px;
       gap: 16px;
     }
 
@@ -464,61 +539,75 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .card {
       background-color: var(--bg-secondary);
       border: 1px solid var(--border-color);
-      border-radius: 8px;
-      padding: 16px;
-      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-card);
+      transition: border-color 0.18s ease;
+    }
+    .card:hover {
+      border-color: var(--border-strong);
     }
     .card-title {
-      font-size: 0.95rem;
+      font-size: 0.94rem;
       font-weight: 600;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      color: #fff;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: var(--text-strong);
     }
 
     /* Connection Parameters Grid */
     .param-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
     }
     .param-box {
       background-color: var(--bg-primary);
-      padding: 10px 12px;
-      border-radius: 6px;
+      padding: 10px 13px;
+      border-radius: var(--radius-md);
       border: 1px solid var(--border-color);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .param-box:hover {
+      border-color: rgba(56, 189, 248, 0.35);
     }
     .param-label {
-      font-size: 0.72rem;
+      font-size: 0.69rem;
+      font-weight: 600;
       text-transform: uppercase;
       color: var(--text-muted);
-      letter-spacing: 0.05em;
-      margin-bottom: 4px;
+      letter-spacing: 0.06em;
+      margin-bottom: 5px;
     }
     .param-value {
       font-family: var(--font-mono);
-      font-size: 0.88rem;
+      font-size: 0.86rem;
+      font-variant-numeric: tabular-nums;
       color: var(--accent-cyan);
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
       word-break: break-all;
     }
     .param-value .toggle-pw {
       cursor: pointer;
       color: var(--text-muted);
-      font-size: 0.8rem;
+      font-size: 0.85rem;
       user-select: none;
+      transition: color 0.15s ease;
     }
-    .param-value .toggle-pw:hover { color: #fff; }
+    .param-value .toggle-pw:hover { color: var(--text-strong); }
 
     /* JDBC URL Input Bar */
     .jdbc-container {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
     .jdbc-input-wrap {
       display: flex;
@@ -528,35 +617,39 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       flex: 1;
       background-color: var(--code-bg);
       border: 1px solid var(--border-color);
-      color: #38bdf8;
+      color: var(--accent-cyan);
       font-family: var(--font-mono);
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       padding: 10px 14px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       outline: none;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s, box-shadow 0.15s;
     }
     .jdbc-input:focus {
       border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
     }
     .jdbc-presets {
       display: flex;
-      gap: 8px;
+      gap: 7px;
       flex-wrap: wrap;
     }
     .chip {
-      font-size: 0.74rem;
-      background-color: var(--bg-tertiary);
-      padding: 4px 8px;
-      border-radius: 4px;
+      font-size: 0.73rem;
+      font-family: var(--font-mono);
+      background-color: var(--bg-elevated);
+      padding: 4px 10px;
+      border-radius: 999px;
       cursor: pointer;
       color: var(--text-secondary);
-      border: 1px solid transparent;
+      border: 1px solid var(--border-color);
       user-select: none;
+      transition: all 0.15s ease;
     }
     .chip:hover {
       border-color: var(--accent-cyan);
-      color: #fff;
+      color: var(--text-strong);
+      background-color: var(--surface-hover);
     }
 
     /* Driver Download Card */
@@ -566,9 +659,10 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       justify-content: space-between;
       background-color: var(--bg-primary);
       border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      padding: 13px 16px;
       gap: 16px;
+      flex-wrap: wrap;
     }
     .driver-info {
       display: flex;
@@ -578,21 +672,21 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .driver-name {
       font-weight: 600;
       font-size: 0.9rem;
-      color: #fff;
+      color: var(--text-strong);
     }
     .driver-class {
       font-family: var(--font-mono);
-      font-size: 0.8rem;
+      font-size: 0.79rem;
       color: var(--text-secondary);
     }
     .driver-status-badge {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      font-size: 0.75rem;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-weight: 500;
+      font-size: 0.73rem;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 600;
       width: fit-content;
     }
     .badge-installed {
@@ -609,60 +703,72 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       display: flex;
       gap: 8px;
       align-items: center;
+      flex-wrap: wrap;
     }
 
     /* SQL Editor Section */
     .query-section {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
       flex: 1;
-      min-height: 380px;
+      min-height: 410px;
     }
     .editor-toolbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+      margin-bottom: 8px;
     }
     .query-presets {
       display: flex;
       gap: 6px;
+      flex-wrap: wrap;
+    }
+    .editor-toolbar button {
+      padding: 6px 11px;
+      font-size: 0.78rem;
     }
     .sql-editor {
       width: 100%;
-      height: 120px;
+      height: 128px;
       background-color: var(--code-bg);
       border: 1px solid var(--border-color);
-      color: #f8fafc;
+      color: var(--text-primary);
       font-family: var(--font-mono);
-      font-size: 0.9rem;
-      padding: 12px;
-      border-radius: 6px;
+      font-size: 0.88rem;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
       outline: none;
       resize: vertical;
-      line-height: 1.5;
+      line-height: 1.55;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .sql-editor:focus {
       border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
     }
 
     /* Results Grid */
     .results-container {
       background-color: var(--bg-secondary);
       border: 1px solid var(--border-color);
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       flex: 1;
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      min-height: 200px;
+      min-height: 220px;
     }
     .results-header {
-      padding: 8px 14px;
-      background-color: var(--bg-tertiary);
+      padding: 9px 14px;
+      background-color: var(--bg-elevated);
       border-bottom: 1px solid var(--border-color);
-      font-size: 0.8rem;
+      font-size: 0.79rem;
+      font-weight: 500;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -675,20 +781,22 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     table.result-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.84rem;
+      font-size: 0.83rem;
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
     table.result-table th {
       position: sticky;
       top: 0;
-      background-color: #1e293b;
-      padding: 8px 12px;
+      background-color: var(--bg-elevated);
+      padding: 9px 12px;
       text-align: left;
       font-weight: 600;
-      color: #38bdf8;
-      border-bottom: 2px solid var(--border-color);
+      color: var(--accent-cyan);
+      border-bottom: 2px solid var(--border-strong);
       border-right: 1px solid var(--border-color);
       white-space: nowrap;
+      z-index: 2;
     }
     table.result-table td {
       padding: 7px 12px;
@@ -698,7 +806,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       color: var(--text-primary);
     }
     table.result-table tr:nth-child(even) {
-      background-color: rgba(255, 255, 255, 0.02);
+      background-color: rgba(148, 163, 184, 0.03);
     }
     table.result-table tr:hover {
       background-color: rgba(56, 189, 248, 0.08);
@@ -709,18 +817,18 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       justify-content: center;
       height: 100%;
       color: var(--text-muted);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       padding: 40px;
       text-align: center;
     }
     .error-banner {
-      background-color: rgba(239, 68, 68, 0.15);
-      border: 1px solid rgba(239, 68, 68, 0.4);
+      background-color: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.38);
       color: #fca5a5;
       padding: 12px 16px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       font-family: var(--font-mono);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       white-space: pre-wrap;
       overflow-x: auto;
     }
@@ -732,9 +840,9 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       gap: 4px;
       background-color: var(--bg-primary);
       padding: 6px 8px 0 8px;
-      border-top-left-radius: 6px;
-      border-top-right-radius: 6px;
-      border-bottom: 1px solid var(--border-color);
+      border-top-left-radius: var(--radius-md);
+      border-top-right-radius: var(--radius-md);
+      border: 1px solid var(--border-color);
       overflow-x: auto;
     }
     .console-tab {
@@ -742,9 +850,9 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       color: var(--text-secondary);
       border: 1px solid var(--border-color);
       border-bottom: none;
-      border-radius: 6px 6px 0 0;
+      border-radius: 7px 7px 0 0;
       padding: 6px 12px;
-      font-size: 0.8rem;
+      font-size: 0.79rem;
       font-weight: 500;
       display: flex;
       align-items: center;
@@ -755,8 +863,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       white-space: nowrap;
     }
     .console-tab:hover {
-      background-color: var(--bg-tertiary);
-      color: #fff;
+      background-color: var(--surface-hover);
+      color: var(--text-strong);
     }
     .console-tab.active {
       background-color: var(--code-bg);
@@ -768,32 +876,34 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     }
     .console-tab-close {
       font-size: 0.72rem;
-      opacity: 0.6;
+      opacity: 0.65;
       cursor: pointer;
-      border-radius: 3px;
-      padding: 0 3px;
+      border-radius: 4px;
+      padding: 1px 4px;
       line-height: 1;
     }
     .console-tab-close:hover {
       opacity: 1;
-      background: rgba(239, 68, 68, 0.35);
+      background: rgba(239, 68, 68, 0.3);
       color: #fca5a5;
     }
     .btn-add-console {
       background: transparent;
       color: var(--accent-cyan);
-      border: 1px dashed var(--border-color);
+      border: 1px dashed var(--border-strong);
       padding: 4px 10px;
-      border-radius: 4px;
-      font-size: 0.8rem;
+      border-radius: 6px;
+      font-size: 0.78rem;
       cursor: pointer;
+      box-shadow: none;
       transition: all 0.15s ease;
-      margin-bottom: 2px;
+      margin-bottom: 3px;
     }
     .btn-add-console:hover {
-      background-color: var(--bg-tertiary);
-      color: #fff;
+      background-color: var(--surface-hover);
+      color: var(--text-strong);
       border-color: var(--accent-cyan);
+      box-shadow: none;
     }
 
     /* Grid Controls Bar (Filter, Rows selector, Pagination) */
@@ -802,7 +912,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       align-items: center;
       justify-content: space-between;
       padding: 8px 14px;
-      background-color: rgba(15, 23, 42, 0.65);
+      background-color: var(--bg-accent);
       border-bottom: 1px solid var(--border-color);
       gap: 12px;
       flex-wrap: wrap;
@@ -815,20 +925,21 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .grid-search-input {
       background-color: var(--bg-primary);
       border: 1px solid var(--border-color);
-      color: #fff;
+      color: var(--text-primary);
       padding: 5px 10px 5px 28px;
-      border-radius: 4px;
-      font-size: 0.8rem;
+      border-radius: 6px;
+      font-size: 0.79rem;
       outline: none;
-      width: 220px;
-      transition: border-color 0.15s ease;
+      width: 225px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .grid-search-input:focus {
       border-color: var(--accent-cyan);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12);
     }
     .grid-search-icon {
       position: absolute;
-      left: 8px;
+      left: 9px;
       font-size: 0.75rem;
       color: var(--text-muted);
       pointer-events: none;
@@ -837,21 +948,24 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       display: flex;
       align-items: center;
       gap: 8px;
-      font-size: 0.8rem;
+      font-size: 0.79rem;
+      font-variant-numeric: tabular-nums;
       color: var(--text-secondary);
     }
     .grid-page-btn {
-      background-color: var(--bg-tertiary);
+      background-color: var(--bg-elevated);
       color: var(--text-primary);
       border: 1px solid var(--border-color);
-      padding: 3px 8px;
-      border-radius: 4px;
+      padding: 4px 9px;
+      border-radius: 6px;
       font-size: 0.75rem;
       cursor: pointer;
+      box-shadow: none;
       transition: background-color 0.15s ease;
     }
     .grid-page-btn:hover:not(:disabled) {
-      background-color: #475569;
+      background-color: var(--surface-hover);
+      box-shadow: none;
     }
     .grid-page-btn:disabled {
       opacity: 0.4;
@@ -862,8 +976,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       user-select: none;
     }
     table.result-table th.sortable:hover {
-      background-color: #334155;
-      color: #fff;
+      background-color: var(--surface-hover);
+      color: var(--text-strong);
     }
     .sort-indicator {
       margin-left: 4px;
@@ -873,7 +987,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
     /* Modal wide variants */
     .modal.modal-wide {
-      width: 720px;
+      width: 740px;
       max-width: 95%;
     }
     .modal-tabs {
@@ -881,71 +995,103 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       gap: 6px;
       border-bottom: 1px solid var(--border-color);
       margin-bottom: 14px;
-      padding-bottom: 4px;
+      padding-bottom: 6px;
       overflow-x: auto;
     }
     .modal-tab-btn {
       background: transparent;
-      border: none;
+      border: 1px solid transparent;
       color: var(--text-secondary);
       padding: 6px 12px;
-      border-radius: 4px;
-      font-size: 0.85rem;
+      border-radius: 6px;
+      font-size: 0.83rem;
       cursor: pointer;
       font-weight: 500;
+      box-shadow: none;
+    }
+    .modal-tab-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text-strong);
+      box-shadow: none;
     }
     .modal-tab-btn.active {
-      background-color: var(--accent-blue);
+      background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
       color: #fff;
     }
     .code-snippet-box {
       background-color: var(--code-bg);
       border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 12px;
+      border-radius: var(--radius-md);
+      padding: 14px;
       font-family: var(--font-mono);
-      font-size: 0.85rem;
-      color: #e2e8f0;
+      font-size: 0.84rem;
+      color: var(--text-primary);
       white-space: pre-wrap;
-      max-height: 280px;
+      max-height: 290px;
       overflow: auto;
-      line-height: 1.5;
+      line-height: 1.55;
     }
 
     /* Modal */
+    @keyframes modalSlideIn {
+      from { opacity: 0; transform: translateY(8px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
     .modal-backdrop {
       display: none;
       position: fixed;
       top: 0; left: 0; right: 0; bottom: 0;
-      background-color: rgba(0, 0, 0, 0.7);
+      background-color: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
       z-index: 100;
       align-items: center;
       justify-content: center;
+      padding: 16px;
     }
     .modal-backdrop.show { display: flex; }
     .modal {
       background-color: var(--bg-secondary);
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      width: 460px;
-      max-width: 90%;
-      padding: 20px;
-      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      width: 470px;
+      max-width: 92%;
+      padding: 20px 22px;
+      box-shadow: var(--shadow-modal);
+      animation: modalSlideIn 0.16s ease-out;
     }
     .modal-header {
-      font-size: 1.1rem;
+      font-size: 1.05rem;
       font-weight: 600;
+      color: var(--text-strong);
       margin-bottom: 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-color);
       display: flex;
       justify-content: space-between;
       align-items: center;
+    }
+    .modal-header > span:last-child {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .modal-header > span:last-child:hover {
+      background-color: var(--surface-hover);
+      color: var(--text-strong);
     }
     .form-group {
       margin-bottom: 14px;
     }
     .form-group label {
       display: block;
-      font-size: 0.8rem;
+      font-size: 0.74rem;
+      font-weight: 600;
       color: var(--text-secondary);
       margin-bottom: 6px;
       text-transform: uppercase;
@@ -955,12 +1101,17 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       width: 100%;
       background-color: var(--bg-primary);
       border: 1px solid var(--border-color);
-      color: #fff;
+      color: var(--text-primary);
       padding: 8px 12px;
-      border-radius: 6px;
+      border-radius: var(--radius-md);
       outline: none;
+      font-size: 0.85rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .form-control:focus { border-color: var(--border-focus); }
+    .form-control:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+    }
     @keyframes spin-anim {
       0% { transform: rotate(0deg); }
       100% { transform: rotate(360deg); }
@@ -979,18 +1130,20 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     .version-loading-indicator {
       display: inline-flex;
       align-items: center;
-      font-size: 0.76rem;
-      color: #38bdf8;
+      font-size: 0.75rem;
+      color: var(--accent-cyan);
       background: rgba(56, 189, 248, 0.12);
       padding: 2px 8px;
-      border-radius: 4px;
+      border-radius: 999px;
       border: 1px solid rgba(56, 189, 248, 0.25);
     }
     .modal-footer {
       display: flex;
       justify-content: flex-end;
       gap: 10px;
-      margin-top: 20px;
+      margin-top: 18px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-color);
     }
 
     /* Toast Notification */
@@ -1001,14 +1154,15 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       background-color: var(--accent-emerald);
       color: #fff;
       padding: 10px 18px;
-      border-radius: 6px;
-      font-size: 0.88rem;
-      font-weight: 500;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 0.85rem;
+      font-weight: 600;
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s ease, transform 0.2s ease;
       transform: translateY(10px);
-      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4);
+      box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.5);
       z-index: 200;
     }
     #toast.show {
@@ -1020,15 +1174,34 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     body.light-theme {
       --bg-primary: #f1f5f9;
       --bg-secondary: #ffffff;
+      --bg-elevated: #f8fafc;
       --bg-tertiary: #e2e8f0;
       --bg-accent: #f8fafc;
+      --surface-hover: #e2e8f0;
       --border-color: #cbd5e1;
+      --border-strong: #94a3b8;
       --border-focus: #0284c7;
       --text-primary: #0f172a;
+      --text-strong: #020617;
       --text-secondary: #475569;
       --text-muted: #64748b;
       --accent-cyan: #0284c7;
       --code-bg: #f8fafc;
+      --shadow-card: 0 4px 16px -4px rgba(15, 23, 42, 0.08);
+      --shadow-modal: 0 20px 40px -12px rgba(15, 23, 42, 0.22);
+      background: radial-gradient(circle at top right, rgba(2, 132, 199, 0.06), transparent 40%), var(--bg-primary);
+    }
+    body.light-theme header {
+      background: rgba(255, 255, 255, 0.9);
+    }
+    body.light-theme .brand-icon {
+      background: linear-gradient(135deg, rgba(2, 132, 199, 0.16), rgba(14, 165, 233, 0.06));
+      border-color: rgba(2, 132, 199, 0.3);
+      box-shadow: none;
+    }
+    body.light-theme .error-banner {
+      color: #b91c1c;
+      background-color: rgba(239, 68, 68, 0.08);
     }
     body.light-theme .sql-editor,
     body.light-theme .code-snippet-box,
@@ -1044,9 +1217,10 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       color: #1e293b;
     }
     .stats-pill {
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       font-family: var(--font-mono);
-      padding: 2px 8px;
+      font-variant-numeric: tabular-nums;
+      padding: 3px 9px;
       border-radius: 999px;
       background: rgba(56, 189, 248, 0.12);
       border: 1px solid rgba(56, 189, 248, 0.28);
@@ -1201,8 +1375,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
             <button class="view-tab" id="tab-sql" onclick="switchViewTab('sql')" title="SQL Query Runner">💻 SQL Query Runner</button>
           </div>
           <div id="table-context-info" style="font-size:0.82rem; color:var(--accent-cyan); font-family:var(--font-mono); display:none; align-items:center; gap:8px;">
-            <span>Target Table: <b id="context-table-name" style="color:#fff;"></b></span>
-            <button class="btn-secondary" id="btn-seed-data" onclick="openSeedModal()" style="padding:3px 10px; font-size:0.75rem; border-color:var(--accent-emerald); color:#34d399;" title="Generate synthetic test rows">🌱 Seed Mock Data</button>
+            <span>Target Table: <b id="context-table-name" style="color:var(--text-strong);"></b></span>
+            <button class="btn-secondary" id="btn-seed-data" onclick="openSeedModal()" style="padding:3px 10px; font-size:0.75rem; border-color:var(--accent-emerald); color:var(--accent-green);" title="Generate synthetic test rows">🌱 Seed Mock Data</button>
             <button class="btn-secondary" id="btn-import-data" onclick="openImportDataModal()" style="padding:3px 10px; font-size:0.75rem; border-color:var(--accent-cyan); color:var(--accent-cyan);" title="Import CSV or JSON rows into target table">📤 Import CSV/JSON</button>
           </div>
         </div>
@@ -1309,7 +1483,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           <div class="results-table-wrap" style="padding:16px;">
             <div class="empty-state" id="ddl-empty-state">Select a table in the Database Navigator tree to view reconstructed DDL.</div>
             <div id="ddl-error-box" class="error-banner" style="display:none; margin:16px;"></div>
-            <pre id="ddl-content" style="display:none; font-family:var(--font-mono); font-size:0.88rem; color:#e2e8f0; line-height:1.6; white-space:pre-wrap; margin:0;"></pre>
+            <pre id="ddl-content" style="display:none; font-family:var(--font-mono); font-size:0.86rem; color:var(--text-primary); line-height:1.6; white-space:pre-wrap; margin:0;"></pre>
           </div>
         </div>
       </section>
@@ -1396,7 +1570,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         <span id="spin-logs-status" style="color:var(--accent-cyan); font-family:var(--font-mono);">Status: Initializing...</span>
         <button class="btn-secondary" id="btn-dismiss-spin-job" style="display:none; font-size:0.75rem; padding:3px 8px; border-color:var(--accent-red); color:#fca5a5;" onclick="dismissActiveSpinJob()">Dismiss Job</button>
       </div>
-      <pre id="spin-logs-content" style="background:#0f172a; color:#e2e8f0; font-family:var(--font-mono); font-size:0.82rem; padding:12px; border-radius:6px; border:1px solid var(--border-color); height:320px; overflow-y:auto; white-space:pre-wrap; margin:0; line-height:1.5;"></pre>
+      <pre id="spin-logs-content" style="background:var(--code-bg); color:var(--text-primary); font-family:var(--font-mono); font-size:0.82rem; padding:12px; border-radius:var(--radius-md); border:1px solid var(--border-color); height:320px; overflow-y:auto; white-space:pre-wrap; margin:0; line-height:1.5;"></pre>
       <div class="modal-footer" style="margin-top:14px; justify-content:space-between;">
         <span style="font-size:0.75rem; color:var(--text-muted);">Real-time progress streamed directly from container runtime</span>
         <button class="btn-secondary" onclick="closeSpinLogsModal()">Close</button>
@@ -1500,10 +1674,10 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         <span style="cursor:pointer;" onclick="closeScriptRunnerModal()">✕</span>
       </div>
       <div style="margin-bottom:8px; font-size:0.8rem; color:var(--text-secondary);">
-        Execute complete schema migration scripts, multi-statement DDL, or batch SQL statements against <b id="script-target-container" style="color:#fff;"></b>.
+        Execute complete schema migration scripts, multi-statement DDL, or batch SQL statements against <b id="script-target-container" style="color:var(--text-strong);"></b>.
       </div>
       <textarea id="script-runner-text" class="sql-editor" style="height:220px;" placeholder="Paste multi-statement SQL script here... (e.g. CREATE TABLE ..., INSERT INTO ...;)"></textarea>
-      <div id="script-runner-output" style="display:none; margin-top:10px; max-height:120px; overflow-y:auto; padding:10px; border-radius:6px; font-family:var(--font-mono); font-size:0.8rem;"></div>
+      <div id="script-runner-output" style="display:none; margin-top:10px; max-height:120px; overflow-y:auto; padding:10px; border-radius:var(--radius-md); font-family:var(--font-mono); font-size:0.8rem;"></div>
       <div class="modal-footer" style="margin-top:14px; justify-content:space-between;">
         <span id="script-runner-status" style="font-size:0.8rem; color:var(--text-secondary); font-family:var(--font-mono);"></span>
         <div style="display:flex; gap:8px;">
@@ -1521,7 +1695,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         <span>📋 Container Logs: <b id="container-logs-name" style="color:var(--accent-cyan);"></b></span>
         <span style="cursor:pointer;" onclick="closeContainerLogsModal()">✕</span>
       </div>
-      <pre id="container-logs-output" style="background:#0b1120; color:#e2e8f0; font-family:var(--font-mono); font-size:0.78rem; padding:12px; border-radius:6px; border:1px solid var(--border-color); height:360px; overflow-y:auto; white-space:pre-wrap; margin:0; line-height:1.45;"></pre>
+      <pre id="container-logs-output" style="background:var(--code-bg); color:var(--text-primary); font-family:var(--font-mono); font-size:0.78rem; padding:12px; border-radius:var(--radius-md); border:1px solid var(--border-color); height:360px; overflow-y:auto; white-space:pre-wrap; margin:0; line-height:1.45;"></pre>
       <div class="modal-footer" style="margin-top:14px; justify-content:space-between;">
         <button class="btn-secondary" onclick="refreshContainerLogs()">🔄 Refresh Logs</button>
         <button class="btn-secondary" onclick="closeContainerLogsModal()">Close</button>
@@ -2997,7 +3171,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
               <span style="color:var(--accent-cyan); font-family:var(--font-mono);">${item.database} • ${item.timestamp}</span>
               <span style="color:${badgeColor}; font-weight:600;">${item.status === "ok" ? `✔ ${item.rowCount} rows (${item.timeMs}ms)` : '✖ Error'}</span>
             </div>
-            <div style="font-family:var(--font-mono); font-size:0.82rem; color:#e2e8f0; white-space:pre-wrap; max-height:60px; overflow:hidden; text-overflow:ellipsis;">${item.query}</div>
+            <div style="font-family:var(--font-mono); font-size:0.82rem; color:var(--text-primary); white-space:pre-wrap; max-height:60px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(item.query)}</div>
           `;
           list.appendChild(div);
         });
@@ -3076,7 +3250,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         div.innerHTML = `
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span style="font-weight:600; font-size:0.85rem; color:#fff;">${s.name}</span>
+              <span style="font-weight:600; font-size:0.85rem; color:var(--text-strong);">${s.name}</span>
               <span style="font-size:0.72rem; padding:2px 6px; border-radius:4px; background:var(--bg-tertiary); color:var(--accent-cyan);">${s.category}</span>
             </div>
             <pre style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary); white-space:pre-wrap; margin:0; line-height:1.4;">${sqlFormatted}</pre>
