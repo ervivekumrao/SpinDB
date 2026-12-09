@@ -29,11 +29,16 @@ test_help_advertises_all_lifecycle_subcommands() {
   assert_contains "${help_out}" "connect" "Help missing 'connect'"
   assert_contains "${help_out}" "env" "Help missing 'env'"
   assert_contains "${help_out}" "versions" "Help missing 'versions'"
+  assert_contains "${help_out}" "snapshot" "Help missing 'snapshot'"
+  assert_contains "${help_out}" "compose" "Help missing 'compose'"
+  assert_contains "${help_out}" "seed" "Help missing 'seed'"
+  assert_contains "${help_out}" "prune" "Help missing 'prune'"
 }
 
 test_status_execution() {
   # Should run and exit 0 without error
   "${PROJECT_ROOT}/bin/spinctl" status >/dev/null
+  "${PROJECT_ROOT}/bin/spinctl" status --json | python3 -m json.tool >/dev/null
   return 0
 }
 
@@ -73,8 +78,8 @@ test_missing_target_for_env() {
   return 0
 }
 
-run_test "Help advertises all lifecycle subcommands (status, start, restart, stop, logs, rm, connect, env)" test_help_advertises_all_lifecycle_subcommands
-run_test "Status subcommand executes cleanly" test_status_execution
+run_test "Help advertises all lifecycle subcommands (status, start, restart, stop, logs, rm, connect, env, snapshot, compose, seed, prune)" test_help_advertises_all_lifecycle_subcommands
+run_test "Status subcommand executes cleanly (text & --json)" test_status_execution
 run_test "Start without target name exits non-zero" test_missing_target_for_start
 run_test "Restart without target name exits non-zero" test_missing_target_for_restart
 run_test "Connect without target name exits non-zero" test_missing_target_for_connect

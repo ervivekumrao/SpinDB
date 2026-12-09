@@ -18,7 +18,9 @@ flowchart TD
         CLI --> Config[lib/config.sh<br/>Injection-Safe Parser]
         CLI --> Engine[lib/engine.sh<br/>OS & Runtime Selector]
         CLI --> Health[lib/health.sh<br/>Readiness Probing]
-        CLI --> Lifecycle[lib/lifecycle.sh<br/>status, stop, logs, rm]
+        CLI --> Lifecycle[lib/lifecycle.sh<br/>status, stop, seed, prune]
+        CLI --> Snapshot[lib/snapshot.sh<br/>snapshot & restore]
+        CLI --> Compose[lib/compose.sh<br/>spindb.yaml up/down]
         CLI --> Versions[lib/versions.sh<br/>TTL Cache & Versions]
     end
 

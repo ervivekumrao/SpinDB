@@ -41,6 +41,9 @@ test_exposed_ports_match_defaults() {
   grep -q "EXPOSE 3306" "${PROJECT_ROOT}/Database/MYSQL/Dockerfile"
   grep -q "EXPOSE 3306" "${PROJECT_ROOT}/Database/MariaDB/Dockerfile"
   grep -q "EXPOSE 5432" "${PROJECT_ROOT}/Database/PostgreSQL/Dockerfile"
+  grep -q "EXPOSE 5432" "${PROJECT_ROOT}/Database/pgvector/Dockerfile"
+  grep -q "EXPOSE 5432" "${PROJECT_ROOT}/Database/PostGIS/Dockerfile"
+  grep -q "EXPOSE 5432" "${PROJECT_ROOT}/Database/TimescaleDB/Dockerfile"
   grep -q "EXPOSE 1433" "${PROJECT_ROOT}/Database/SqlServer/Dockerfile"
   grep -q "EXPOSE 1521" "${PROJECT_ROOT}/Database/Oracle/Dockerfile"
   grep -q "EXPOSE 50000" "${PROJECT_ROOT}/Database/IBMDB2/Dockerfile"
@@ -49,6 +52,7 @@ test_exposed_ports_match_defaults() {
   grep -q "EXPOSE 8123" "${PROJECT_ROOT}/Database/ClickHouse/Dockerfile"
   grep -q "EXPOSE 26257" "${PROJECT_ROOT}/Database/CockroachDB/Dockerfile"
   grep -q "EXPOSE 8080" "${PROJECT_ROOT}/Database/Snowflake/Dockerfile"
+  grep -q "EXPOSE 8080" "${PROJECT_ROOT}/Database/DuckDB/Dockerfile"
   grep -q "EXPOSE 10000" "${PROJECT_ROOT}/Database/Databricks/Dockerfile"
   return 0
 }

@@ -18,7 +18,15 @@ while IFS= read -r script; do
     echo "[FAIL] Syntax error in ${script}"
     failed=1
   fi
-done < <(find "${PROJECT_ROOT}" -name "*.sh" -not -path "*/build*")
+done < <(find "${PROJECT_ROOT}" \( -name "*.sh" -o -path "${PROJECT_ROOT}/bin/spinctl" \) -not -path "*/build*")
+
+if command -v python3 >/dev/null 2>&1 && [[ -f "${PROJECT_ROOT}/studio/server.py" ]]; then
+  echo "==> Running Python syntax check..."
+  if ! python3 -m py_compile "${PROJECT_ROOT}/studio/server.py"; then
+    echo "[FAIL] Python syntax error in studio/server.py"
+    failed=1
+  fi
+fi
 
 if command -v shellcheck >/dev/null 2>&1; then
   echo "==> Running Shellcheck..."
@@ -33,7 +41,7 @@ while IFS= read -r file; do
     echo "[FAIL] Missing SPDX license in ${file}"
     failed=1
   fi
-done < <(find "${PROJECT_ROOT}" \( -name "*.sh" -o -name "*.sql" -o -name "Dockerfile" \) -not -path "*/.git/*" -not -path "*/build*")
+done < <(find "${PROJECT_ROOT}" \( -name "*.sh" -o -name "*.sql" -o -name "*.py" -o -name "Dockerfile" -o -path "${PROJECT_ROOT}/bin/spinctl" \) -not -path "*/.git/*" -not -path "*/build*")
 
 if [[ "${failed}" -eq 0 ]]; then
   echo "==> [PASS] All static and license checks passed!"

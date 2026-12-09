@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
-.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui
+.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui prune up down postgis timescaledb duckdb
 
 help:
 	@echo "SpinDB (spinctl) - Automation & Orchestration Tasks"
@@ -18,6 +18,9 @@ help:
 	@echo "  status          Show running database containers"
 	@echo "  studio          Launch browser-based SQL Client UI (DBeaver-style Web Studio)"
 	@echo "  ui              Alias for studio"
+	@echo "  up              Launch multi-database stack from spindb.yaml"
+	@echo "  down            Tear down multi-database stack from spindb.yaml"
+	@echo "  prune           Remove expired TTL containers"
 	@echo "  stop            Stop all running database containers"
 	@echo "  clean           Safely prune dangling build cache"
 	@echo ""
@@ -26,6 +29,8 @@ help:
 	@echo "  mariadb      Launch MariaDB container"
 	@echo "  postgres     Launch PostgreSQL container"
 	@echo "  pgvector     Launch PostgreSQL with pgvector AI container"
+	@echo "  postgis      Launch PostGIS spatial GIS container"
+	@echo "  timescaledb  Launch TimescaleDB time-series container"
 	@echo "  mssql        Launch SQL Server container"
 	@echo "  oracle       Launch Oracle Free container"
 	@echo "  mongodb      Launch MongoDB container"
@@ -33,6 +38,7 @@ help:
 	@echo "  clickhouse   Launch ClickHouse analytics container"
 	@echo "  cockroach    Launch CockroachDB container"
 	@echo "  snowflake    Launch Snowflake local emulator container"
+	@echo "  duckdb       Launch DuckDB analytical SQL container"
 	@echo "  databricks   Launch Databricks Spark+Delta container"
 
 preflight check:
@@ -71,6 +77,12 @@ postgres:
 pgvector:
 	@./bin/spinctl -t pgvector -p 5432 -n local-pgvector
 
+postgis:
+	@./bin/spinctl -t postgis -p 5432 -n local-postgis
+
+timescaledb:
+	@./bin/spinctl -t timescaledb -p 5432 -n local-timescaledb
+
 mssql:
 	@./bin/spinctl -t mssql -p 1433 -n local-mssql
 
@@ -92,8 +104,20 @@ cockroach:
 snowflake:
 	@./bin/spinctl -t snowflake -p 8080 -n local-snowflake
 
+duckdb:
+	@./bin/spinctl -t duckdb -p 8080 -n local-duckdb
+
 databricks:
 	@./bin/spinctl -t databricks -p 10000 -n local-databricks
+
+up:
+	@./bin/spinctl up
+
+down:
+	@./bin/spinctl down
+
+prune:
+	@./bin/spinctl prune --expired
 
 stop:
 	@./bin/spinctl stop --all

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
-ARG DB_VERSION
+ARG DB_VERSION=11.5.9.0
 #FROM ibmcom/db2:${DB_VERSION}
 #FROM ibmcom/db2:11.5.8.0
 FROM icr.io/db2_community/db2:${DB_VERSION}

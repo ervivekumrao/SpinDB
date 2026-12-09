@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
-ARG DB_VERSION
+ARG DB_VERSION=2022-latest
 FROM mcr.microsoft.com/mssql/server:${DB_VERSION}
 #FROM mcr.microsoft.com/mssql/server:${DB_VERSION}-latest
 LABEL maintainer="Vivek Umrao and SpinDB contributors"

@@ -16,26 +16,27 @@ CLR_GREEN="\033[32m"
 CLR_YELLOW="\033[33m"
 CLR_BLUE="\033[34m"
 CLR_CYAN="\033[36m"
+# shellcheck disable=SC2034
 CLR_GRAY="\033[90m"
 
 log_info() {
-  printf "${CLR_BOLD}${CLR_BLUE}==>${CLR_RESET} %s\n" "$*"
+  printf "%b==>%b %s\n" "${CLR_BOLD}${CLR_BLUE}" "${CLR_RESET}" "$*"
 }
 
 log_success() {
-  printf "${CLR_BOLD}${CLR_GREEN}[SUCCESS]${CLR_RESET} %s\n" "$*"
+  printf "%b[SUCCESS]%b %s\n" "${CLR_BOLD}${CLR_GREEN}" "${CLR_RESET}" "$*"
 }
 
 log_warn() {
-  printf "${CLR_BOLD}${CLR_YELLOW}[WARNING]${CLR_RESET} %s\n" "$*" >&2
+  printf "%b[WARNING]%b %s\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}" "$*" >&2
 }
 
 log_error() {
-  printf "${CLR_BOLD}${CLR_RED}[ERROR]${CLR_RESET} %s\n" "$*" >&2
+  printf "%b[ERROR]%b %s\n" "${CLR_BOLD}${CLR_RED}" "${CLR_RESET}" "$*" >&2
 }
 
 log_header() {
-  printf "\n${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
-  printf "${CLR_BOLD}${CLR_CYAN}  %s${CLR_RESET}\n" "$*"
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
+  printf "\n%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
+  printf "%b  %s%b\n" "${CLR_BOLD}${CLR_CYAN}" "$*" "${CLR_RESET}"
+  printf "%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
 }

@@ -29,14 +29,14 @@ test_invalid_option_fails() {
   return 0
 }
 
-test_help_lists_all_13_engines() {
+test_help_lists_all_16_engines() {
   local help_out
   help_out="$("${PROJECT_ROOT}/bin/spinctl" --help)"
 
   local expected_engines=(
-    "mysql" "mariadb" "postgres" "pgvector" "mssql" "oracle"
-    "mongodb" "db2" "redis" "clickhouse" "cockroach"
-    "snowflake" "databricks"
+    "mysql" "mariadb" "postgres" "pgvector" "postgis" "timescaledb"
+    "mssql" "oracle" "mongodb" "db2" "redis" "clickhouse" "cockroach"
+    "snowflake" "duckdb" "databricks"
   )
 
   for eng in "${expected_engines[@]}"; do
@@ -54,11 +54,35 @@ test_enterprise_flags_advertised() {
   assert_contains "${help_out}" "--force" "Missing --force"
   assert_contains "${help_out}" "--rebuild" "Missing --rebuild"
   assert_contains "${help_out}" "--versions" "Missing --versions"
+  assert_contains "${help_out}" "--ttl" "Missing --ttl"
+  assert_contains "${help_out}" "--seed" "Missing --seed"
+  assert_contains "${help_out}" "--init-dir" "Missing --init-dir"
+  assert_contains "${help_out}" "--network" "Missing --network"
+}
+
+test_missing_flag_values_fail() {
+  if "${PROJECT_ROOT}/bin/spinctl" -t >/dev/null 2>&1; then
+    printf "Expected missing -t value to fail\n" >&2
+    return 1
+  fi
+  if "${PROJECT_ROOT}/bin/spinctl" --ttl >/dev/null 2>&1; then
+    printf "Expected missing --ttl value to fail\n" >&2
+    return 1
+  fi
+  return 0
+}
+
+test_leading_engine_flag_with_subcommand() {
+  local out
+  out="$("${PROJECT_ROOT}/bin/spinctl" -e docker versions postgres)"
+  assert_contains "${out}" "postgres" "Leading -e docker should route to versions subcommand"
 }
 
 run_test "Help flags exit 0" test_help_flags
 run_test "Invalid flags exit non-zero" test_invalid_option_fails
-run_test "Help output advertises all supported engines including pgvector" test_help_lists_all_13_engines
-run_test "Help output advertises enterprise security & resource flags" test_enterprise_flags_advertised
+run_test "Missing valued flag arguments exit non-zero" test_missing_flag_values_fail
+run_test "Leading -e flag routes cleanly to subcommands" test_leading_engine_flag_with_subcommand
+run_test "Help output advertises all 16 supported engines" test_help_lists_all_16_engines
+run_test "Help output advertises enterprise security, TTL, seed & resource flags" test_enterprise_flags_advertised
 
 test_suite_end

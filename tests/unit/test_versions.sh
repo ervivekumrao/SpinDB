@@ -19,11 +19,11 @@ source "${PROJECT_ROOT}/lib/versions.sh"
 
 test_suite_start "Version Discovery & Multi-Variant Subsystem (lib/versions.sh)"
 
-test_curated_catalogs_exist_for_all_13_engines() {
+test_curated_catalogs_exist_for_all_16_engines() {
   local engines=(
-    "mysql" "mariadb" "postgres" "pgvector" "mssql" "oracle"
-    "mongodb" "db2" "redis" "clickhouse" "cockroach"
-    "snowflake" "databricks"
+    "mysql" "mariadb" "postgres" "pgvector" "postgis" "timescaledb"
+    "mssql" "oracle" "mongodb" "db2" "redis" "clickhouse" "cockroach"
+    "snowflake" "duckdb" "databricks"
   )
 
   for eng in "${engines[@]}"; do
@@ -168,7 +168,7 @@ test_cli_versions_json_format() {
   fi
 }
 
-run_test "Curated catalogs exist for all 13 supported engines" test_curated_catalogs_exist_for_all_13_engines
+run_test "Curated catalogs exist for all 16 supported engines" test_curated_catalogs_exist_for_all_16_engines
 run_test "Normalize vendor-specific engine tags (pgvector, mssql, cockroach)" test_version_tag_normalization
 run_test "Multi-variant instance naming (postgres-16.1-5432) & backward compatibility" test_multi_variant_instance_naming
 run_test "12h/24h TTL cache parsing, write, read & invalidation" test_ttl_cache_parsing_and_invalidation

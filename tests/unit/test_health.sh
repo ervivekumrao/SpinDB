@@ -18,11 +18,11 @@ source "${PROJECT_ROOT}/lib/health.sh"
 
 test_suite_start "Container Healthchecks & Port-Aware Probes (lib/health.sh)"
 
-test_health_args_generation_all_13_engines() {
+test_health_args_generation_all_16_engines() {
   local engines=(
-    "mysql" "mariadb" "postgres" "pgvector" "mssql" "oracle"
-    "mongodb" "db2" "redis" "clickhouse" "cockroach"
-    "snowflake" "databricks"
+    "mysql" "mariadb" "postgres" "pgvector" "postgis" "timescaledb"
+    "mssql" "oracle" "mongodb" "db2" "redis" "clickhouse" "cockroach"
+    "snowflake" "duckdb" "databricks"
   )
 
   for eng in "${engines[@]}"; do
@@ -42,6 +42,19 @@ test_health_args_generation_all_13_engines() {
     assert_contains "${all_args}" "--health-timeout" "Missing --health-timeout for ${eng}"
     assert_contains "${all_args}" "--health-start-period" "Missing --health-start-period for ${eng}"
     assert_contains "${all_args}" "--health-retries" "Missing --health-retries for ${eng}"
+  done
+  return 0
+}
+
+test_no_plaintext_secrets_in_health_cmds() {
+  for eng in "mysql" "mariadb" "mssql" "mongodb" "redis"; do
+    local p
+    p="$(get_default_port_for_engine "${eng}")"
+    build_healthcheck_args "${eng}" "${p}" "testuser" "SuperSecret99" "testdb"
+    if [[ "${HEALTH_ARGS[1]}" == *"SuperSecret99"* ]]; then
+      printf "Plaintext secret leaked into healthcheck command for %s\n" "${eng}" >&2
+      return 1
+    fi
   done
   return 0
 }
@@ -82,7 +95,8 @@ test_help_advertises_no_healthcheck_flag() {
   assert_contains "${help_out}" "--no-healthcheck" "Missing --no-healthcheck in help"
 }
 
-run_test "Healthcheck arguments generated for all 13 supported engines" test_health_args_generation_all_13_engines
+run_test "Healthcheck arguments generated for all 16 supported engines" test_health_args_generation_all_16_engines
+run_test "Healthcheck commands do not embed plaintext passwords" test_no_plaintext_secrets_in_health_cmds
 run_test "Healthcheck commands parameterize internal ports when ports vary" test_port_parameterization_when_ports_vary
 run_test "Help output advertises --no-healthcheck flag" test_help_advertises_no_healthcheck_flag
 

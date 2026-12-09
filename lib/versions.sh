@@ -29,14 +29,18 @@ DEFAULT_CACHE_TTL_SECONDS=$((24 * 3600))
 get_cache_ttl_seconds() {
   if [[ -n "${SPINDB_CACHE_TTL:-}" ]]; then
     local raw="${SPINDB_CACHE_TTL,,}"
+    local num
     if [[ "${raw}" =~ ^([0-9]+)h$ ]]; then
-      echo "$((${BASH_REMATCH[1]} * 3600))"
+      num="${BASH_REMATCH[1]}"
+      echo "$((num * 3600))"
       return 0
     elif [[ "${raw}" =~ ^([0-9]+)d$ ]]; then
-      echo "$((${BASH_REMATCH[1]} * 86400))"
+      num="${BASH_REMATCH[1]}"
+      echo "$((num * 86400))"
       return 0
     elif [[ "${raw}" =~ ^([0-9]+)m$ ]]; then
-      echo "$((${BASH_REMATCH[1]} * 60))"
+      num="${BASH_REMATCH[1]}"
+      echo "$((num * 60))"
       return 0
     elif [[ "${raw}" =~ ^[0-9]+$ ]]; then
       echo "${raw}"
@@ -137,13 +141,17 @@ write_cache_tags() {
   local tags=("$@")
 
   local tmp_file="${cache_file}.tmp.$$"
-  {
+  if {
     echo "# SPINDB_CACHE_TIMESTAMP=$(date +%s)"
     echo "# SPINDB_CACHE_ENGINE=${engine}"
     for tag in "${tags[@]}"; do
       [[ -n "${tag}" ]] && echo "${tag}"
     done
-  } > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${cache_file}" 2>/dev/null || rm -f "${tmp_file}" 2>/dev/null
+  } > "${tmp_file}" 2>/dev/null; then
+    mv -f "${tmp_file}" "${cache_file}" 2>/dev/null || rm -f "${tmp_file}" 2>/dev/null
+  else
+    rm -f "${tmp_file}" 2>/dev/null
+  fi
 }
 
 read_cache_tags() {
@@ -215,6 +223,8 @@ get_base_image_repo_for_engine() {
     mariadb)     echo "docker.io/library/mariadb" ;;
     postgres)    echo "docker.io/library/postgres" ;;
     pgvector)    echo "docker.io/pgvector/pgvector" ;;
+    postgis)     echo "docker.io/postgis/postgis" ;;
+    timescaledb) echo "docker.io/timescale/timescaledb" ;;
     mssql)       echo "mcr.microsoft.com/mssql/server" ;;
     oracle)      echo "ghcr.io/oracle/adb-free" ;;
     mongodb)     echo "docker.io/library/mongo" ;;
@@ -224,6 +234,7 @@ get_base_image_repo_for_engine() {
     snowflake)   echo "ghcr.io/nnnkkk7/snowflake-emulator" ;;
     db2)         echo "icr.io/db2_community/db2" ;;
     databricks)  echo "docker.io/apache/spark" ;;
+    duckdb)      echo "ghcr.io/nnnkkk7/snowflake-emulator" ;;
     *)           echo "spindb/${engine}" ;;
   esac
 }
@@ -261,6 +272,16 @@ get_curated_major_versions() {
       echo "pg16|PostgreSQL 16 with pgvector 0.7.4 (Default Standard)"
       echo "pg15|PostgreSQL 15 with pgvector AI Embeddings"
       echo "pg14|PostgreSQL 14 with pgvector AI Embeddings"
+      ;;
+    postgis)
+      echo "16-3.4|PostgreSQL 16 with PostGIS 3.4 Spatial Extension (Default)"
+      echo "17-3.5|PostgreSQL 17 with PostGIS 3.5 Spatial Extension"
+      echo "15-3.4|PostgreSQL 15 with PostGIS 3.4 Spatial Extension"
+      ;;
+    timescaledb)
+      echo "latest-pg16|TimescaleDB on PostgreSQL 16 (Default)"
+      echo "latest-pg17|TimescaleDB on PostgreSQL 17"
+      echo "latest-pg15|TimescaleDB on PostgreSQL 15"
       ;;
     mssql)
       echo "2022-latest|Microsoft SQL Server 2022 (Default Developer Edition)"
@@ -302,6 +323,9 @@ get_curated_major_versions() {
     snowflake)
       echo "latest|Snowflake Local Emulator (DuckDB-backed Execution Engine)"
       ;;
+    duckdb)
+      echo "latest|DuckDB Analytical SQL Engine (Local HTTP/Flight Emulator)"
+      ;;
     databricks)
       echo "3.5.3|Apache Spark 3.5.3 with Delta Lake (Default)"
       echo "3.5.0|Apache Spark 3.5.0 with Delta Lake"
@@ -338,6 +362,16 @@ get_curated_subversions() {
       echo "pg16-v0.8.0, pg16-v0.7.4, pg16"
       echo "pg15-v0.8.0, pg15-v0.7.4, pg15"
       echo "pg14-v0.8.0, pg14-v0.7.4, pg14"
+      ;;
+    postgis)
+      echo "16-3.4, 16-3.4-alpine"
+      echo "17-3.5, 17-3.5-alpine"
+      echo "15-3.4, 15-3.4-alpine"
+      ;;
+    timescaledb)
+      echo "latest-pg16, 2.17.2-pg16"
+      echo "latest-pg17, 2.17.2-pg17"
+      echo "latest-pg15, 2.17.2-pg15"
       ;;
     mssql)
       echo "2022-CU16-ubuntu-22.04, 2022-CU15-ubuntu-22.04, 2022-CU14-ubuntu-22.04"
@@ -408,6 +442,14 @@ get_curated_subversions_for_major() {
     pgvector:pg15) echo "pg15-v0.8.0, pg15-v0.7.4, pg15" ;;
     pgvector:pg14) echo "pg14-v0.8.0, pg14-v0.7.4, pg14" ;;
 
+    postgis:16-3.4) echo "16-3.4, 16-3.4-alpine" ;;
+    postgis:17-3.5) echo "17-3.5, 17-3.5-alpine" ;;
+    postgis:15-3.4) echo "15-3.4, 15-3.4-alpine" ;;
+
+    timescaledb:latest-pg16) echo "latest-pg16, 2.17.2-pg16" ;;
+    timescaledb:latest-pg17) echo "latest-pg17, 2.17.2-pg17" ;;
+    timescaledb:latest-pg15) echo "latest-pg15, 2.17.2-pg15" ;;
+
     mssql:2022-latest) echo "2022-CU16-ubuntu-22.04, 2022-CU15-ubuntu-22.04, 2022-CU14-ubuntu-22.04, 2022-latest" ;;
     mssql:2019-latest) echo "2019-CU28-ubuntu-20.04, 2019-CU27-ubuntu-20.04, 2019-latest" ;;
     mssql:2017-latest) echo "2017-CU31-ubuntu-16.04, 2017-latest" ;;
@@ -455,8 +497,6 @@ get_locally_cached_images() {
   local engine="$1"
   local norm
   norm="$(normalize_engine_name "${engine}")"
-  local repo
-  repo="$(get_base_image_repo_for_engine "${norm}")"
 
   # Find available runtime
   local crun=""
@@ -476,7 +516,7 @@ get_locally_cached_images() {
     mongodb) short_name="(mongo|mongodb)" ;;
     mssql) short_name="(mssql/server|mssql)" ;;
     clickhouse) short_name="(clickhouse-server|clickhouse)" ;;
-    snowflake) short_name="(snowflake-emulator|snowflake)" ;;
+    snowflake|duckdb) short_name="(snowflake-emulator|snowflake|duckdb)" ;;
     databricks) short_name="(spark|databricks)" ;;
     oracle) short_name="(adb-free|oracle)" ;;
     *) short_name="${norm}" ;;
@@ -561,21 +601,21 @@ list_engine_versions() {
   cache_file="$(get_cache_file_for_engine "${engine}")"
 
   printf "\n"
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
-  printf "  ${CLR_BOLD}SPINDB DATABASE IMAGE & VARIANT CATALOG: %s (%s)${CLR_RESET}\n" "${raw_engine^^}" "${engine}"
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
-  printf "  * ${CLR_BOLD}Base Image Repository:${CLR_RESET} %s\n" "${repo}"
+  printf "%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
+  printf "  %bSPINDB DATABASE IMAGE & VARIANT CATALOG: %s (%s)%b\n" "${CLR_BOLD}" "${raw_engine^^}" "${engine}" "${CLR_RESET}"
+  printf "%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
+  printf "  * %bBase Image Repository:%b %s\n" "${CLR_BOLD}" "${CLR_RESET}" "${repo}"
 
   # 1. Check & Report Local Engine Cache
   local local_images
   local_images="$(get_locally_cached_images "${engine}")"
-  printf "  * ${CLR_BOLD}Locally Downloaded Images (Instant Launch):${CLR_RESET}\n"
+  printf "  * %bLocally Downloaded Images (Instant Launch):%b\n" "${CLR_BOLD}" "${CLR_RESET}"
   if [[ -n "${local_images}" ]]; then
     while IFS= read -r img_line; do
-      printf "    ${CLR_GREEN}[CACHED]${CLR_RESET} %s\n" "${img_line}"
+      printf "    %b[CACHED]%b %s\n" "${CLR_GREEN}" "${CLR_RESET}" "${img_line}"
     done <<< "${local_images}"
   else
-    printf "    ${CLR_YELLOW}(None currently cached locally. First run will pull automatically)${CLR_RESET}\n"
+    printf "    %b(None currently cached locally. First run will pull automatically)%b\n" "${CLR_YELLOW}" "${CLR_RESET}"
   fi
 
   # 2. TTL Cache Invalidation & Remote Registry Query
@@ -609,21 +649,21 @@ list_engine_versions() {
     mapfile -t remote_tags < <(read_cache_tags "${cache_file}")
   fi
 
-  printf "  * ${CLR_BOLD}Cache Status:${CLR_RESET}          %s\n" "${cache_status}"
+  printf "  * %bCache Status:%b          %s\n" "${CLR_BOLD}" "${CLR_RESET}" "${cache_status}"
   printf -- "-------------------------------------------------------------------------------\n"
 
   # 3. Recommended & Curated Major Families
-  printf "  ${CLR_BOLD}Recommended & LTS Major Release Families:${CLR_RESET}\n"
+  printf "  %bRecommended & LTS Major Release Families:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
   while IFS='|' read -r vtag vdesc; do
     if [[ -n "${vtag}" ]]; then
       if [[ -z "${filter}" || "${vtag}" == *"${filter}"* ]]; then
-        printf "    * ${CLR_BOLD}%-16s${CLR_RESET} %s\n" "${vtag}" "${vdesc}"
+        printf "    * %b%-16s%b %s\n" "${CLR_BOLD}" "${vtag}" "${CLR_RESET}" "${vdesc}"
       fi
     fi
   done < <(get_curated_major_versions "${engine}")
 
   # 4. Curated Sub-versions & Specific Variants
-  printf "\n  ${CLR_BOLD}Available Sub-Versions & Micro-Releases:${CLR_RESET}\n"
+  printf "\n  %bAvailable Sub-Versions & Micro-Releases:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
   while IFS= read -r subline; do
     if [[ -n "${subline}" ]]; then
       if [[ -z "${filter}" || "${subline}" == *"${filter}"* ]]; then
@@ -634,7 +674,7 @@ list_engine_versions() {
 
   # 5. Filtered Dynamic Registry Tags (if user specified a filter)
   if [[ -n "${filter}" && ${#remote_tags[@]} -gt 0 ]]; then
-    printf "\n  ${CLR_BOLD}Remote Registry Matches for '${filter}':${CLR_RESET}\n"
+    printf "\n  %bRemote Registry Matches for '%s':%b\n" "${CLR_BOLD}" "${filter}" "${CLR_RESET}"
     local count=0
     for rtag in "${remote_tags[@]}"; do
       if [[ "${rtag}" == *"${filter}"* ]]; then
@@ -647,22 +687,22 @@ list_engine_versions() {
       fi
     done
     if [[ ${count} -eq 0 ]]; then
-      printf "    ${CLR_YELLOW}(No additional remote registry tags matched '${filter}')${CLR_RESET}\n"
+      printf "    %b(No additional remote registry tags matched '%s')%b\n" "${CLR_YELLOW}" "${filter}" "${CLR_RESET}"
     fi
   fi
 
   # 6. Quick Start & Multi-Variant Usage Instructions
-  printf "\n  ${CLR_BOLD}Quick-Start & Multi-Variant Launch Commands:${CLR_RESET}\n"
+  printf "\n  %bQuick-Start & Multi-Variant Launch Commands:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
   case "${engine}" in
     postgres)
       printf "    # Launch PostgreSQL 16 on default port 5432 (Name: postgres-16-5432):\n"
-      printf "    ${CLR_GREEN}spinctl -t postgres -v 16${CLR_RESET}\n\n"
+      printf "    %bspinctl -t postgres -v 16%b\n\n" "${CLR_GREEN}" "${CLR_RESET}"
       printf "    # Launch PostgreSQL 16.1 concurrently (Name: postgres-16.1-5433):\n"
-      printf "    ${CLR_GREEN}spinctl -t postgres -v 16.1${CLR_RESET}\n\n"
+      printf "    %bspinctl -t postgres -v 16.1%b\n\n" "${CLR_GREEN}" "${CLR_RESET}"
       printf "    # Launch PostgreSQL 15 on custom port 5435 (Name: postgres-15-5435):\n"
-      printf "    ${CLR_GREEN}spinctl -t postgres -v 15 -p 5435${CLR_RESET}\n\n"
+      printf "    %bspinctl -t postgres -v 15 -p 5435%b\n\n" "${CLR_GREEN}" "${CLR_RESET}"
       printf "    # Launch PostgreSQL 14 with custom name:\n"
-      printf "    ${CLR_GREEN}spinctl -t postgres -v 14 -n dev-pg14${CLR_RESET}\n"
+      printf "    %bspinctl -t postgres -v 14 -n dev-pg14%b\n" "${CLR_GREEN}" "${CLR_RESET}"
       ;;
     mysql)
       printf "    spinctl -t mysql -v 8.4\n"
@@ -680,17 +720,18 @@ list_engine_versions() {
       ;;
   esac
 
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n\n"
+  printf "%b===============================================================================%b\n\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
 }
 
 list_all_supported_engines_matrix() {
-  local force_refresh="${1:-false}"
-  local offline_mode="${2:-false}"
+  local _unused_refresh="${1:-false}"
+  local _unused_offline="${2:-false}"
+  : "${_unused_refresh}" "${_unused_offline}"
 
   printf "\n"
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
-  printf "  ${CLR_BOLD}SPINDB SUPPORTED DATABASE ENGINES & RECOMMENDED VERSIONS${CLR_RESET}\n"
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n\n"
+  printf "%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
+  printf "  %bSPINDB SUPPORTED DATABASE ENGINES & RECOMMENDED VERSIONS%b\n" "${CLR_BOLD}" "${CLR_RESET}"
+  printf "%b===============================================================================%b\n\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
 
   printf "  %-14s %-22s %-12s %s\n" "ENGINE KEY" "DATABASE NAME" "DEFAULT PORT" "RECOMMENDED VERSIONS"
   printf "  %-14s %-22s %-12s %s\n" "----------" "-------------" "------------" "--------------------"
@@ -698,6 +739,8 @@ list_all_supported_engines_matrix() {
   printf "  %-14s %-22s %-12s %s\n" "mysql" "MySQL Community" "3306" "8.4 LTS (default), 8.0, 9.1, 5.7"
   printf "  %-14s %-22s %-12s %s\n" "mariadb" "MariaDB Server" "3306" "11.4 LTS (default), 10.11 LTS, 10.6"
   printf "  %-14s %-22s %-12s %s\n" "pgvector" "PostgreSQL + pgvector" "5432" "pg17, pg16 (default), pg15, pg14"
+  printf "  %-14s %-22s %-12s %s\n" "postgis" "PostgreSQL + PostGIS" "5432" "16-3.4 (default), 17-3.5, 15-3.4"
+  printf "  %-14s %-22s %-12s %s\n" "timescaledb" "TimescaleDB TimeSeries" "5432" "latest-pg16 (default), latest-pg17"
   printf "  %-14s %-22s %-12s %s\n" "mssql" "Microsoft SQL Server" "1433" "2022-latest (default), 2019-latest"
   printf "  %-14s %-22s %-12s %s\n" "mongodb" "MongoDB Document NoSQL" "27017" "8.0, 7.0 (default), 6.0, 5.0"
   printf "  %-14s %-22s %-12s %s\n" "redis" "Redis / Valkey Cache" "6379" "7-alpine (default), 7.4, 7.2, 6-alpine"
@@ -706,9 +749,10 @@ list_all_supported_engines_matrix() {
   printf "  %-14s %-22s %-12s %s\n" "oracle" "Oracle ADB Free" "1521" "latest (default), 23ai, 23.4-free"
   printf "  %-14s %-22s %-12s %s\n" "db2" "IBM DB2 Enterprise" "50000" "11.5.9.0, 11.5.8.0, latest"
   printf "  %-14s %-22s %-12s %s\n" "snowflake" "Snowflake Local Emu" "8080" "latest"
+  printf "  %-14s %-22s %-12s %s\n" "duckdb" "DuckDB Local Server" "8080" "latest"
   printf "  %-14s %-22s %-12s %s\n" "databricks" "Databricks Spark+Delta" "10000" "3.5.3 (default), 3.5.0, 3.4.1"
 
-  printf "\n${CLR_BOLD}To inspect complete versions, sub-versions, and cached images for any engine:${CLR_RESET}\n"
+  printf "\n%bTo inspect complete versions, sub-versions, and cached images for any engine:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
   printf "  spinctl versions <engine>             # e.g. spinctl versions postgres\n"
   printf "  spinctl versions <engine> <filter>    # e.g. spinctl versions postgres 16.1\n"
   printf "  spinctl versions <engine> --refresh   # Force refresh registry cache\n\n"
@@ -726,6 +770,8 @@ get_engine_versions_json() {
     mysql)       default_major="8.4"; default_sub="8.4" ;;
     mariadb)     default_major="11.4"; default_sub="11.4" ;;
     pgvector)    default_major="pg16"; default_sub="pg16" ;;
+    postgis)     default_major="16-3.4"; default_sub="16-3.4" ;;
+    timescaledb) default_major="latest-pg16"; default_sub="latest-pg16" ;;
     mssql)       default_major="2022-latest"; default_sub="2022-latest" ;;
     mongodb)     default_major="7.0"; default_sub="7.0" ;;
     redis)       default_major="7-alpine"; default_sub="7-alpine" ;;
@@ -734,6 +780,7 @@ get_engine_versions_json() {
     oracle)      default_major="latest"; default_sub="latest" ;;
     db2)         default_major="11.5.9.0"; default_sub="11.5.9.0" ;;
     snowflake)   default_major="latest"; default_sub="latest" ;;
+    duckdb)      default_major="latest"; default_sub="latest" ;;
     databricks)  default_major="3.5.3"; default_sub="3.5.3" ;;
   esac
 
@@ -741,7 +788,6 @@ get_engine_versions_json() {
   local_images="$(get_locally_cached_images "${norm}")"
 
   local cached_json="[]"
-  local cached_tags=()
   if [[ -n "${local_images}" ]]; then
     local cached_items=()
     while IFS= read -r line; do
@@ -752,7 +798,6 @@ get_engine_versions_json() {
       size="$(echo "${line}" | sed -E 's/^.*:([^ ]+) *\((.*)\)$/\2/')"
       if [[ -n "${tag}" ]]; then
         cached_items+=("{\"tag\":\"${tag}\",\"size\":\"${size}\"}")
-        cached_tags+=("${tag}")
       fi
     done <<< "${local_images}"
     if [[ ${#cached_items[@]} -gt 0 ]]; then

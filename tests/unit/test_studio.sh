@@ -144,6 +144,28 @@ test_studio_server_smoke_startup_and_api() {
   ddl_json="$(curl -s "http://127.0.0.1:${test_port}/api/table-ddl?table=test&schema=public&engine=postgres")"
   assert_contains "${ddl_json}" '"status": "ok"' "API /api/table-ddl failed"
 
+  # Test GET /api/stats
+  local stats_json
+  stats_json="$(curl -s "http://127.0.0.1:${test_port}/api/stats")"
+  assert_contains "${stats_json}" '"status": "ok"' "API /api/stats failed"
+
+  # Test GET /api/container-logs rejects invalid container name cleanly (400)
+  local logs_code
+  logs_code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${test_port}/api/container-logs?container=bad;name")"
+  assert_equals "400" "${logs_code}" "API /api/container-logs should reject invalid container name"
+
+  # Test CSRF protection rejects cross-origin POST without token (403)
+  local csrf_code
+  csrf_code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: https://evil.example" -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:${test_port}/api/query")"
+  assert_equals "403" "${csrf_code}" "Cross-origin POST without token should be rejected with 403"
+
+  # Test New UI controls exist in index HTML
+  assert_contains "${index_html}" "window.__STUDIO_TOKEN__" "Index HTML missing studio CSRF token injection"
+  assert_contains "${index_html}" "btn-theme-toggle" "Index HTML missing theme toggle"
+  assert_contains "${index_html}" "explainQuery()" "Index HTML missing Explain button"
+  assert_contains "${index_html}" "openBookmarksModal()" "Index HTML missing Bookmarks button"
+  assert_contains "${index_html}" "openImportDataModal()" "Index HTML missing Import CSV/JSON button"
+
   # Stop server
   kill -9 "${py_pid}" 2>/dev/null || true
   trap - EXIT

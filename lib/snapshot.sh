@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
+# ==============================================================================
+# lib/snapshot.sh - Database Snapshot, Backup & Restore Subsystem
+# ==============================================================================
+
+[[ -n "${_LIB_SNAPSHOT_LOADED:-}" ]] && return 0
+_LIB_SNAPSHOT_LOADED=1
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${PROJECT_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+
+# shellcheck source=lib/logger.sh
+source "${PROJECT_ROOT}/lib/logger.sh"
+# shellcheck source=lib/port.sh
+source "${PROJECT_ROOT}/lib/port.sh"
+
+get_snapshot_dir() {
+  local sdir="${SPINDB_SNAPSHOT_DIR:-}"
+  if [[ -z "${sdir}" ]]; then
+    if [[ -n "${XDG_DATA_HOME:-}" ]]; then
+      sdir="${XDG_DATA_HOME}/spindb/snapshots"
+    elif [[ -n "${HOME:-}" ]]; then
+      sdir="${HOME}/.local/share/spindb/snapshots"
+    else
+      sdir="/tmp/spindb-snapshots-${UID:-1000}"
+    fi
+  fi
+  mkdir -p "${sdir}" 2>/dev/null || true
+  echo "${sdir}"
+}
+
+_sanitize_snapshot_name() {
+  local raw="$1"
+  echo "${raw//[^a-zA-Z0-9._-]/_}"
+}
+
+_snapshot_container_env() {
+  local container="$1"
+  local pattern="$2"
+  local default_val="$3"
+  local val
+  val="$("${CONTAINER_ENGINE}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${container}" 2>/dev/null | grep -E "^(${pattern})=" | head -n 1 | cut -d= -f2- || true)"
+  echo "${val:-${default_val}}"
+}
+
+snapshot_create() {
+  local container="$1"
+  local snap_name="${2:-}"
+
+  if [[ -z "${container}" ]]; then
+    log_error "Container name required. Usage: spinctl snapshot create <container> [snapshot-name]"
+    return 1
+  fi
+
+  if ! "${CONTAINER_ENGINE}" inspect "${container}" >/dev/null 2>&1; then
+    log_error "Container '${container}' not found."
+    return 1
+  fi
+
+  local engine
+  engine="$("${CONTAINER_ENGINE}" inspect -f '{{index .Config.Labels "spindb.engine"}}' "${container}" 2>/dev/null || echo "")"
+  engine="$(normalize_engine_name "${engine:-postgres}")"
+
+  if [[ -z "${snap_name}" ]]; then
+    snap_name="${container}-$(date +%Y%m%d-%H%M%S)"
+  fi
+  snap_name="$(_sanitize_snapshot_name "${snap_name}")"
+
+  local sdir
+  sdir="$(get_snapshot_dir)"
+  local payload_file="${sdir}/${snap_name}.dat"
+  local meta_file="${sdir}/${snap_name}.meta"
+  local format="sql"
+
+  log_info "Creating snapshot '${snap_name}' for '${container}' (${engine})..."
+
+  case "${engine}" in
+    postgres|pgvector|postgis|timescaledb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "POSTGRES_USER" "userid")"
+      pass="$(_snapshot_container_env "${container}" "POSTGRES_PASSWORD" "P@55w0rd")"
+      db="$(_snapshot_container_env "${container}" "POSTGRES_DB" "pgdb")"
+      "${CONTAINER_ENGINE}" exec -e PGPASSWORD="${pass}" "${container}" pg_dump -U "${user}" -d "${db}" --clean --if-exists > "${payload_file}"
+      format="sql"
+      ;;
+    mysql|mariadb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "MYSQL_USER|MARIADB_USER" "userid")"
+      pass="$(_snapshot_container_env "${container}" "MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD" "P@55w0rd")"
+      db="$(_snapshot_container_env "${container}" "MYSQL_DATABASE|MARIADB_DATABASE" "userdata")"
+      local dump_bin="mysqldump"
+      if [[ "${engine}" == "mariadb" ]]; then
+        dump_bin="mariadb-dump"
+      fi
+      "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v ${dump_bin} >/dev/null 2>&1 && ${dump_bin} -u root \"${db}\" || mysqldump -u \"${user}\" \"${db}\"" > "${payload_file}"
+      format="sql"
+      ;;
+    redis)
+      local pass
+      pass="$(_snapshot_container_env "${container}" "REDIS_PASSWORD" "")"
+      if [[ -n "${pass}" && "${pass}" != "REDIS_PASSWORD_VALUE" ]]; then
+        "${CONTAINER_ENGINE}" exec -e REDISCLI_AUTH="${pass}" "${container}" redis-cli SAVE >/dev/null
+      else
+        "${CONTAINER_ENGINE}" exec "${container}" redis-cli SAVE >/dev/null
+      fi
+      "${CONTAINER_ENGINE}" cp "${container}:/data/dump.rdb" "${payload_file}"
+      format="rdb"
+      ;;
+    mongodb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
+      pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
+      db="$(_snapshot_container_env "${container}" "MONGO_INITDB_DATABASE" "mgdb")"
+      "${CONTAINER_ENGINE}" exec "${container}" mongodump -u "${user}" -p "${pass}" --authenticationDatabase admin -d "${db}" --archive > "${payload_file}"
+      format="mongo-archive"
+      ;;
+    cockroach)
+      local db
+      db="$(_snapshot_container_env "${container}" "COCKROACH_DATABASE" "userdata")"
+      "${CONTAINER_ENGINE}" exec "${container}" /cockroach/cockroach dump "${db}" --insecure > "${payload_file}"
+      format="sql"
+      ;;
+    *)
+      log_error "Snapshot creation is not supported for engine '${engine}'."
+      rm -f "${payload_file}"
+      return 1
+      ;;
+  esac
+
+  {
+    echo "SNAPSHOT_NAME=${snap_name}"
+    echo "CONTAINER=${container}"
+    echo "ENGINE=${engine}"
+    echo "FORMAT=${format}"
+    echo "CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "${meta_file}"
+
+  log_success "Snapshot '${snap_name}' saved (${payload_file})."
+}
+
+snapshot_restore() {
+  local container="$1"
+  local snap_name="$2"
+
+  if [[ -z "${container}" || -z "${snap_name}" ]]; then
+    log_error "Container and snapshot name required. Usage: spinctl snapshot restore <container> <snapshot-name>"
+    return 1
+  fi
+
+  snap_name="$(_sanitize_snapshot_name "${snap_name}")"
+  local sdir
+  sdir="$(get_snapshot_dir)"
+  local payload_file="${sdir}/${snap_name}.dat"
+  local meta_file="${sdir}/${snap_name}.meta"
+
+  if [[ ! -f "${payload_file}" || ! -f "${meta_file}" ]]; then
+    log_error "Snapshot '${snap_name}' not found in ${sdir}."
+    return 1
+  fi
+
+  if ! "${CONTAINER_ENGINE}" inspect "${container}" >/dev/null 2>&1; then
+    log_error "Target container '${container}' not found."
+    return 1
+  fi
+
+  local engine
+  engine="$("${CONTAINER_ENGINE}" inspect -f '{{index .Config.Labels "spindb.engine"}}' "${container}" 2>/dev/null || echo "")"
+  if [[ -z "${engine}" ]]; then
+    engine="$(awk -F '=' '$1=="ENGINE"{print $2; exit}' "${meta_file}")"
+  fi
+  engine="$(normalize_engine_name "${engine}")"
+
+  log_info "Restoring snapshot '${snap_name}' into '${container}' (${engine})..."
+
+  case "${engine}" in
+    postgres|pgvector|postgis|timescaledb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "POSTGRES_USER" "userid")"
+      pass="$(_snapshot_container_env "${container}" "POSTGRES_PASSWORD" "P@55w0rd")"
+      db="$(_snapshot_container_env "${container}" "POSTGRES_DB" "pgdb")"
+      "${CONTAINER_ENGINE}" exec -i -e PGPASSWORD="${pass}" "${container}" psql -v ON_ERROR_STOP=1 -U "${user}" -d "${db}" < "${payload_file}" >/dev/null
+      ;;
+    mysql|mariadb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "MYSQL_USER|MARIADB_USER" "userid")"
+      pass="$(_snapshot_container_env "${container}" "MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD" "P@55w0rd")"
+      db="$(_snapshot_container_env "${container}" "MYSQL_DATABASE|MARIADB_DATABASE" "userdata")"
+      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v mariadb >/dev/null 2>&1 && mariadb -u root \"${db}\" || mysql -u root \"${db}\" || mysql -u \"${user}\" \"${db}\"" < "${payload_file}"
+      ;;
+    redis)
+      "${CONTAINER_ENGINE}" stop "${container}" >/dev/null
+      "${CONTAINER_ENGINE}" cp "${payload_file}" "${container}:/data/dump.rdb"
+      "${CONTAINER_ENGINE}" start "${container}" >/dev/null
+      ;;
+    mongodb)
+      local user pass db
+      user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
+      pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
+      "${CONTAINER_ENGINE}" exec -i "${container}" mongorestore -u "${user}" -p "${pass}" --authenticationDatabase admin --drop --archive < "${payload_file}" >/dev/null
+      ;;
+    cockroach)
+      local db
+      db="$(_snapshot_container_env "${container}" "COCKROACH_DATABASE" "userdata")"
+      "${CONTAINER_ENGINE}" exec -i "${container}" /cockroach/cockroach sql --insecure --database "${db}" < "${payload_file}" >/dev/null
+      ;;
+    *)
+      log_error "Snapshot restore is not supported for engine '${engine}'."
+      return 1
+      ;;
+  esac
+
+  log_success "Snapshot '${snap_name}' restored into '${container}'."
+}
+
+snapshot_list() {
+  local sdir
+  sdir="$(get_snapshot_dir)"
+  printf "%-30s %-14s %-22s %-10s %s\n" "SNAPSHOT" "ENGINE" "SOURCE" "SIZE" "CREATED"
+  printf "%-30s %-14s %-22s %-10s %s\n" "--------" "------" "------" "----" "-------"
+
+  local count=0
+  for meta in "${sdir}"/*.meta; do
+    [[ -f "${meta}" ]] || continue
+    local name engine src created size
+    name="$(awk -F '=' '$1=="SNAPSHOT_NAME"{print $2; exit}' "${meta}")"
+    engine="$(awk -F '=' '$1=="ENGINE"{print $2; exit}' "${meta}")"
+    src="$(awk -F '=' '$1=="CONTAINER"{print $2; exit}' "${meta}")"
+    created="$(awk -F '=' '$1=="CREATED_AT"{print $2; exit}' "${meta}")"
+    local dat="${meta%.meta}.dat"
+    if [[ -f "${dat}" ]]; then
+      size="$(wc -c < "${dat}" | tr -d ' ')B"
+    else
+      size="0B"
+    fi
+    printf "%-30s %-14s %-22s %-10s %s\n" "${name}" "${engine}" "${src}" "${size}" "${created}"
+    count=$((count + 1))
+  done
+
+  if [[ ${count} -eq 0 ]]; then
+    log_info "No snapshots found in ${sdir}."
+  fi
+}
+
+snapshot_rm() {
+  local snap_name="$1"
+  if [[ -z "${snap_name}" ]]; then
+    log_error "Snapshot name required. Usage: spinctl snapshot rm <snapshot-name>"
+    return 1
+  fi
+  snap_name="$(_sanitize_snapshot_name "${snap_name}")"
+  local sdir
+  sdir="$(get_snapshot_dir)"
+  if [[ ! -f "${sdir}/${snap_name}.meta" && ! -f "${sdir}/${snap_name}.dat" ]]; then
+    log_error "Snapshot '${snap_name}' not found."
+    return 1
+  fi
+  rm -f "${sdir}/${snap_name}.meta" "${sdir}/${snap_name}.dat"
+  log_success "Removed snapshot '${snap_name}'."
+}
+
+handle_snapshot_command() {
+  local subcmd="${1:-list}"
+  shift || true
+
+  case "${subcmd,,}" in
+    create|save)
+      snapshot_create "${1:-}" "${2:-}"
+      ;;
+    restore|load)
+      snapshot_restore "${1:-}" "${2:-}"
+      ;;
+    list|ls)
+      snapshot_list
+      ;;
+    rm|remove|delete)
+      snapshot_rm "${1:-}"
+      ;;
+    -h|--help|help)
+      echo "Usage: spinctl snapshot <create|restore|list|rm> [ARGS]"
+      echo ""
+      echo "Subcommands:"
+      echo "  create <container> [name]   Create a database snapshot"
+      echo "  restore <container> <name>  Restore a snapshot into target container"
+      echo "  list                        List all saved snapshots"
+      echo "  rm <name>                   Delete a saved snapshot"
+      ;;
+    *)
+      log_error "Unknown snapshot subcommand: ${subcmd}"
+      return 1
+      ;;
+  esac
+}

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
+# Sample multi-database environment manifest for `spinctl up -f examples/spindb.yaml`
+
+network: spindb-demo-net
+
+services:
+  app-postgres:
+    engine: postgres
+    version: "16"
+    port: 5432
+    ttl: 4h
+  app-cache:
+    engine: redis
+    version: "7-alpine"
+    port: 6379
+    ttl: 4h

@@ -23,6 +23,10 @@ test_normalize_engine_name() {
   assert_equals "postgres" "$(normalize_engine_name "postgres")" "postgres normalization failed"
   assert_equals "postgres" "$(normalize_engine_name "postgresql")" "postgresql alias failed"
   assert_equals "pgvector" "$(normalize_engine_name "pgvector")" "pgvector failed"
+  assert_equals "postgis" "$(normalize_engine_name "postgis")" "postgis failed"
+  assert_equals "timescaledb" "$(normalize_engine_name "timescaledb")" "timescaledb failed"
+  assert_equals "timescaledb" "$(normalize_engine_name "timescale")" "timescale alias failed"
+  assert_equals "duckdb" "$(normalize_engine_name "duckdb")" "duckdb failed"
   assert_equals "mssql" "$(normalize_engine_name "mssql")" "mssql normalization failed"
   assert_equals "mssql" "$(normalize_engine_name "sql server")" "sql server normalization failed"
   assert_equals "redis" "$(normalize_engine_name "redis")" "redis normalization failed"
@@ -36,6 +40,8 @@ test_default_engine_ports() {
   assert_equals "3306" "$(get_default_port_for_engine "mariadb")" "Wrong port for mariadb"
   assert_equals "5432" "$(get_default_port_for_engine "postgres")" "Wrong port for postgres"
   assert_equals "5432" "$(get_default_port_for_engine "pgvector")" "Wrong port for pgvector"
+  assert_equals "5432" "$(get_default_port_for_engine "postgis")" "Wrong port for postgis"
+  assert_equals "5432" "$(get_default_port_for_engine "timescaledb")" "Wrong port for timescaledb"
   assert_equals "1433" "$(get_default_port_for_engine "mssql")" "Wrong port for mssql"
   assert_equals "1521" "$(get_default_port_for_engine "oracle")" "Wrong port for oracle"
   assert_equals "27017" "$(get_default_port_for_engine "mongodb")" "Wrong port for mongodb"
@@ -43,8 +49,16 @@ test_default_engine_ports() {
   assert_equals "8123" "$(get_default_port_for_engine "clickhouse")" "Wrong port for clickhouse"
   assert_equals "26257" "$(get_default_port_for_engine "cockroach")" "Wrong port for cockroach"
   assert_equals "8080" "$(get_default_port_for_engine "snowflake")" "Wrong port for snowflake"
+  assert_equals "8080" "$(get_default_port_for_engine "duckdb")" "Wrong port for duckdb"
   assert_equals "50000" "$(get_default_port_for_engine "db2")" "Wrong port for db2"
   assert_equals "10000" "$(get_default_port_for_engine "databricks")" "Wrong port for databricks"
+}
+
+test_secondary_ports() {
+  assert_equals "8080" "$(get_secondary_port_for_engine "cockroach")" "Cockroach secondary port mismatch"
+  assert_equals "4040" "$(get_secondary_port_for_engine "databricks")" "Databricks secondary port mismatch"
+  assert_equals "9000" "$(get_secondary_port_for_engine "clickhouse")" "ClickHouse secondary port mismatch"
+  assert_equals "" "$(get_secondary_port_for_engine "postgres")" "Postgres should have no secondary port"
 }
 
 test_resolve_instance_name() {
@@ -72,7 +86,8 @@ test_auto_allocate_free_port() {
 }
 
 run_test "Normalize engine vendor names and aliases" test_normalize_engine_name
-run_test "Verify default ports for all 12 engines" test_default_engine_ports
+run_test "Verify default ports for all 16 engines" test_default_engine_ports
+run_test "Verify secondary UI/native ports" test_secondary_ports
 run_test "Option D Port-linked naming resolution (engine-port)" test_resolve_instance_name
 run_test "Auto-allocation of free sequential ports" test_auto_allocate_free_port
 

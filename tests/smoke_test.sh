@@ -28,11 +28,11 @@ if [[ "${mysql_user}" != "userid" ]]; then
 fi
 echo "[PASS] Test 3 passed (extracted key successfully)."
 
-echo "==> Test 4: Verify all 12 database directories exist"
+echo "==> Test 4: Verify all 16 database directories exist"
 required_dbs=(
-  "MYSQL" "MariaDB" "PostgreSQL" "SqlServer" "Oracle"
-  "IBMDB2" "MongoDB" "Redis" "ClickHouse" "CockroachDB"
-  "Snowflake" "Databricks"
+  "MYSQL" "MariaDB" "PostgreSQL" "pgvector" "PostGIS" "TimescaleDB"
+  "SqlServer" "Oracle" "IBMDB2" "MongoDB" "Redis" "ClickHouse"
+  "CockroachDB" "Snowflake" "DuckDB" "Databricks"
 )
 
 for db in "${required_dbs[@]}"; do
@@ -45,6 +45,6 @@ for db in "${required_dbs[@]}"; do
     exit 1
   fi
 done
-echo "[PASS] Test 4 passed (all 12 database directories verified)."
+echo "[PASS] Test 4 passed (all 16 database directories verified)."
 
 echo "==> [SUCCESS] All smoke tests passed successfully!"

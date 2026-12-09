@@ -16,12 +16,17 @@ tests/
 ├── smoke_test.sh             # End-to-end regression test suite
 ├── run_all_tests.sh          # Master test orchestrator running all suites
 ├── unit/                     # Unit test suites
-│   ├── test_cli.sh           # CLI routing, flag order independence, error exit codes, pgvector
-│   ├── test_config.sh        # Property resolution, password escaping, local override precedence
-│   ├── test_dockerfiles.sh   # Valid FROM directives, port validation, 0777 permission check
-│   ├── test_engine.sh        # OS detection, package manager command generation, fallback
-│   ├── test_lifecycle.sh     # Container lifecycle subcommands (status, start, restart, etc.)
-│   └── test_security.sh      # CLR policies, idempotent DDL, localhost binding, resource limits
+    ├── test_cli.sh              # CLI routing, flag order independence, error exit codes, new flags
+    ├── test_compose_snapshot.sh # spindb.yaml manifest parsing and snapshot helpers
+    ├── test_config.sh           # Property resolution, password escaping, local override precedence
+    ├── test_dockerfiles.sh      # Valid FROM directives, port validation, 0777 permission check
+    ├── test_engine.sh           # OS detection, package manager command generation, fallback
+    ├── test_health.sh           # Healthcheck command generation & IPv4 normalization
+    ├── test_lifecycle.sh        # Container lifecycle subcommands (status, start, prune, etc.)
+    ├── test_port.sh             # Engine normalization & secondary UI/native port resolution
+    ├── test_security.sh         # CLR policies, idempotent DDL, localhost binding, resource limits
+    ├── test_studio.sh           # Web Studio HTTP API, CSRF origin checks & HTML UI contracts
+    └── test_versions.sh         # Version discovery catalog & JSON matrix output
 └── integration/
     ├── enterprise_live_test.sh          # Real-time live container launch, health, and lifecycle verification
     └── high_concurrency_production_test.sh # Real-time high-concurrency production stress, ACID load & race condition tests

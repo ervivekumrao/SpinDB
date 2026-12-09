@@ -5,7 +5,7 @@
 
 ---
 
-This guide provides technical specifications, connection URLs, CLI connection commands, official JDBC driver download paths, and code samples for all **12 database, cache, and lakehouse engines** supported by SpinDB.
+This guide provides technical specifications, connection URLs, CLI connection commands, official JDBC driver download paths, and code samples for all **16 database, cache, and lakehouse engines** supported by SpinDB.
 
 ---
 
@@ -288,4 +288,35 @@ This guide provides technical specifications, connection URLs, CLI connection co
   INSERT INTO items (embedding) VALUES ('[1,2,3]'), ('[4,5,6]');
   SELECT * FROM items ORDER BY embedding <-> '[3,1,2]' LIMIT 5;
   ```
+
+---
+
+## 14. PostGIS (Spatial / GIS PostgreSQL)
+
+- **Engine Key:** `-t postgis`
+- **Default Port:** `5432`
+- **Default Database:** `gisdb` | **User:** `userid` | **Password:** `P@55w0rd`
+- **Driver Class:** `org.postgresql.Driver`
+- **JDBC URL:** `jdbc:postgresql://localhost:5432/gisdb`
+
+---
+
+## 15. TimescaleDB (Time-Series PostgreSQL)
+
+- **Engine Key:** `-t timescaledb`
+- **Default Port:** `5432`
+- **Default Database:** `tsdb` | **User:** `userid` | **Password:** `P@55w0rd`
+- **Driver Class:** `org.postgresql.Driver`
+- **JDBC URL:** `jdbc:postgresql://localhost:5432/tsdb`
+
+---
+
+## 16. DuckDB (Analytical SQL Engine)
+
+- **Engine Key:** `-t duckdb`
+- **Default Port:** `8080`
+- **Default Database:** `USERDATA` | **Schema:** `PUBLIC`
+- **Driver Class:** `org.duckdb.DuckDBDriver`
+- **JDBC URL:** `jdbc:duckdb:`
+
 

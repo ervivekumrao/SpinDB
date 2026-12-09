@@ -33,6 +33,9 @@ get_container_health_status() {
 check_socket_connectivity() {
   local host="$1"
   local port="$2"
+  if [[ "${host}" == "0.0.0.0" || "${host}" == "::" ]]; then
+    host="127.0.0.1"
+  fi
   timeout 1 bash -c "</dev/tcp/${host}/${port}" 2>/dev/null
 }
 
@@ -40,8 +43,9 @@ build_healthcheck_args() {
   local engine="$1"
   local internal_port="$2"
   local user="${3:-}"
-  local pass="${4:-}"
+  local _unused_pass="${4:-}"
   local dbname="${5:-}"
+  : "${_unused_pass}"
 
   local norm
   norm="$(normalize_engine_name "${engine}")"
@@ -52,28 +56,29 @@ build_healthcheck_args() {
   local start_period="3s"
   local retries="5"
 
+  # Note: Probes reference container-side environment variables rather than
+  # embedding plaintext passwords into OCI container healthcheck metadata.
   case "${norm}" in
-    postgres|postgresql|pgvector)
+    postgres|postgresql|pgvector|postgis|timescaledb)
       cmd="pg_isready -p ${internal_port:-5432} -U ${user:-userid} -d ${dbname:-pgdb}"
       interval="2s"
       start_period="2s"
       ;;
     mysql)
-      cmd="mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root -p\"${pass:-P@55w0rd}\" || mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u ${user:-userid} -p\"${pass:-P@55w0rd}\""
+      # shellcheck disable=SC2016
+      cmd="sh -c 'MYSQL_PWD=\"\${MYSQL_ROOT_PASSWORD:-\${MYSQL_PASSWORD}}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root || MYSQL_PWD=\"\${MYSQL_PASSWORD}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u \"${user:-userid}\"'"
       interval="3s"
       start_period="5s"
       ;;
     mariadb)
-      cmd="mariadb-admin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root -p\"${pass:-P@55w0rd}\" || healthcheck.sh --connect || exit 1"
+      # shellcheck disable=SC2016
+      cmd="sh -c 'MYSQL_PWD=\"\${MARIADB_ROOT_PASSWORD:-\${MARIADB_PASSWORD}}\" mariadb-admin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root || healthcheck.sh --connect || exit 1'"
       interval="3s"
       start_period="5s"
       ;;
     redis|valkey)
-      if [[ -n "${pass}" && "${pass}" != "REDIS_PASSWORD_VALUE" ]]; then
-        cmd="redis-cli -p ${internal_port:-6379} -a \"${pass}\" ping 2>/dev/null | grep -q PONG || redis-cli -p ${internal_port:-6379} ping 2>/dev/null | grep -q PONG || exit 1"
-      else
-        cmd="redis-cli -p ${internal_port:-6379} ping 2>/dev/null | grep -q PONG || exit 1"
-      fi
+      # shellcheck disable=SC2016
+      cmd="sh -c 'if [ -n \"\${REDIS_PASSWORD:-}\" ] && [ \"\${REDIS_PASSWORD}\" != \"REDIS_PASSWORD_VALUE\" ]; then REDISCLI_AUTH=\"\${REDIS_PASSWORD}\" redis-cli -p ${internal_port:-6379} ping 2>/dev/null; else redis-cli -p ${internal_port:-6379} ping 2>/dev/null; fi | grep -q PONG'"
       interval="2s"
       timeout="2s"
       start_period="1s"
@@ -94,12 +99,13 @@ build_healthcheck_args() {
       start_period="4s"
       ;;
     mssql)
-      cmd="if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"${pass:-P@55w0rd}\" -C -Q \"SELECT 1\"; else /opt/mssql-tools/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"${pass:-P@55w0rd}\" -Q \"SELECT 1\"; fi || exit 1"
+      # shellcheck disable=SC2016
+      cmd="sh -c 'if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"\${MSSQL_SA_PASSWORD}\" -C -Q \"SELECT 1\"; else /opt/mssql-tools/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"\${MSSQL_SA_PASSWORD}\" -Q \"SELECT 1\"; fi'"
       interval="5s"
       timeout="4s"
       start_period="10s"
       ;;
-    snowflake)
+    snowflake|duckdb)
       cmd="wget -q --spider \"http://127.0.0.1:${internal_port:-8080}/\" || curl -sf \"http://127.0.0.1:${internal_port:-8080}/\" || exit 1"
       interval="3s"
       start_period="2s"
@@ -110,7 +116,8 @@ build_healthcheck_args() {
       start_period="10s"
       ;;
     db2|ibmdb2)
-      cmd="su - ${DB2INSTANCE:-db2inst} -c \"db2 connect to ${dbname:-ibmdb};\" || exit 1"
+      # shellcheck disable=SC2016
+      cmd="sh -c 'su - \${DB2INSTANCE:-db2inst} -c \"db2 connect to ${dbname:-ibmdb};\"'"
       interval="5s"
       timeout="4s"
       start_period="15s"
@@ -125,6 +132,7 @@ build_healthcheck_args() {
       ;;
   esac
 
+  # shellcheck disable=SC2034
   HEALTH_ARGS=(
     "--health-cmd" "${cmd}"
     "--health-interval" "${interval}"
@@ -142,6 +150,11 @@ wait_for_container_health() {
   local sleep_interval="${5:-1}"
   local attempt=1
   local health_status=""
+
+  local probe_host="${host_ip}"
+  if [[ "${probe_host}" == "0.0.0.0" || "${probe_host}" == "::" ]]; then
+    probe_host="127.0.0.1"
+  fi
 
   if ! is_container_running "${name}"; then
     log_error "Container '${name}' failed to start."
@@ -167,16 +180,16 @@ wait_for_container_health() {
     fi
 
     # Verify both TCP connection acceptance and healthy/none status
-    if check_socket_connectivity "${host_ip}" "${port}"; then
+    if check_socket_connectivity "${probe_host}" "${port}"; then
       if [[ "${health_status}" == "healthy" || "${health_status}" == "none" ]]; then
         local health_tag=""
         if [[ "${health_status}" == "healthy" ]]; then
           health_tag=" ${CLR_GREEN}(healthy)${CLR_RESET}"
         fi
         log_success "Database instance '${name}' is actively accepting connections${health_tag}!"
-        printf "  * Host Endpoint: ${CLR_BOLD}%s:%s${CLR_RESET}\n" "${host_ip}" "${port}"
-        printf "  * Health Status: ${CLR_BOLD}%s${CLR_RESET}\n" "${health_status}"
-        printf "  * Engine:        ${CLR_BOLD}%s${CLR_RESET}\n" "${CONTAINER_ENGINE}"
+        printf "  * Host Endpoint: %b%s:%s%b\n" "${CLR_BOLD}" "${host_ip}" "${port}" "${CLR_RESET}"
+        printf "  * Health Status: %b%s%b\n" "${CLR_BOLD}" "${health_status}" "${CLR_RESET}"
+        printf "  * Engine:        %b%s%b\n" "${CLR_BOLD}" "${CONTAINER_ENGINE}" "${CLR_RESET}"
         printf "  * Manage:        spinctl logs %s | spinctl stop %s\n\n" "${name}" "${name}"
         return 0
       fi
@@ -188,12 +201,12 @@ wait_for_container_health() {
   done
 
   # Final check if socket is reachable even if health probe takes longer to report
-  if check_socket_connectivity "${host_ip}" "${port}"; then
+  if check_socket_connectivity "${probe_host}" "${port}"; then
     log_success "Database instance '${name}' port ${port} is reachable on host!"
     return 0
   fi
 
   log_warn "Readiness probe timeout reached (${max_attempts}s, status: ${health_status}). Container is still running in background."
-  printf "Inspect container output: ${CLR_BOLD}%s logs %s${CLR_RESET}\n" "${CONTAINER_ENGINE}" "${name}"
+  printf "Inspect container output: %b%s logs %s%b\n" "${CLR_BOLD}" "${CONTAINER_ENGINE}" "${name}" "${CLR_RESET}"
   return 0
 }

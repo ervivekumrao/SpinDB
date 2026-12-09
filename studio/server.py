@@ -11,6 +11,8 @@ import io
 import json
 import os
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,7 @@ import uuid
 from http import HTTPStatus
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import ThreadingMixIn
 
 # Paths
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -33,6 +36,41 @@ LIB_DIR = PROJECT_ROOT / "lib"
 DRIVERS_DIR = PROJECT_ROOT / "drivers"
 USER_CACHE_DRIVERS_DIR = Path.home() / ".cache" / "spindb" / "drivers"
 SPINCTL_BIN = PROJECT_ROOT / "bin" / "spinctl"
+
+# Per-process CSRF/Origin token injected into studio.html
+STUDIO_AUTH_TOKEN = secrets.token_hex(24)
+
+_SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _validate_sql_ident(value, label="identifier"):
+    if not value or not isinstance(value, str) or len(value) > 128 or not _SAFE_SQL_IDENT_RE.match(value):
+        raise ValueError(f"Invalid SQL {label}: '{value}'")
+    return value
+
+
+def _sql_escape_str(value):
+    if value is None:
+        return "NULL"
+    s = str(value).replace("\x00", "").replace("'", "''")
+    return f"'{s}'"
+
+
+def _is_allowed_origin(origin, server_port):
+    if not origin:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(origin)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        if parsed.port is not None and server_port and parsed.port != server_port:
+            return False
+        return True
+    except Exception:
+        return False
 
 # Supported Driver Catalog with official Maven and portal download locations
 DRIVER_CATALOG = {
@@ -218,6 +256,48 @@ DRIVER_CATALOG = {
         "defaultUser": "default",
         "defaultUrlTemplate": "redis://:USER_PASSWORD@HOST:PORT/0",
     },
+    "postgis": {
+        "engine": "postgis",
+        "displayName": "PostGIS Spatial (PostgreSQL)",
+        "driverClass": "org.postgresql.Driver",
+        "fileName": "postgresql-42.7.3.jar",
+        "version": "42.7.3",
+        "mavenCoords": "org.postgresql:postgresql:42.7.3",
+        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
+        "portalUrl": "https://jdbc.postgresql.org/download/",
+        "defaultPort": 5432,
+        "defaultDb": "gisdb",
+        "defaultUser": "userid",
+        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
+    },
+    "timescaledb": {
+        "engine": "timescaledb",
+        "displayName": "TimescaleDB Time-Series",
+        "driverClass": "org.postgresql.Driver",
+        "fileName": "postgresql-42.7.3.jar",
+        "version": "42.7.3",
+        "mavenCoords": "org.postgresql:postgresql:42.7.3",
+        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
+        "portalUrl": "https://jdbc.postgresql.org/download/",
+        "defaultPort": 5432,
+        "defaultDb": "tsdb",
+        "defaultUser": "userid",
+        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
+    },
+    "duckdb": {
+        "engine": "duckdb",
+        "displayName": "DuckDB Analytical Engine",
+        "driverClass": "org.duckdb.DuckDBDriver",
+        "fileName": "duckdb_jdbc-1.1.3.jar",
+        "version": "1.1.3",
+        "mavenCoords": "org.duckdb:duckdb_jdbc:1.1.3",
+        "downloadUrl": "https://repo1.maven.org/maven2/org/duckdb/duckdb_jdbc/1.1.3/duckdb_jdbc-1.1.3.jar",
+        "portalUrl": "https://duckdb.org/docs/api/java",
+        "defaultPort": 8080,
+        "defaultDb": "USERDATA",
+        "defaultUser": "userid",
+        "defaultUrlTemplate": "jdbc:snowflake://HOST:PORT/?db=DBNAME&schema=PUBLIC&warehouse=COMPUTE_WH&ssl=off",
+    },
 }
 
 
@@ -312,6 +392,8 @@ def get_running_containers(engine=None):
                     engine_type = "postgres"
                 elif engine_type in ("valkey",):
                     engine_type = "redis"
+                elif engine_type in ("timescale",):
+                    engine_type = "timescaledb"
 
                 # Parse host port
                 host_port = ""
@@ -347,6 +429,9 @@ def get_running_containers(engine=None):
                 dbname = props.get(f"{prefix}_DBNAME", default_catalog.get("defaultDb", "userdata"))
                 user = props.get(f"{prefix}_USER_ID", default_catalog.get("defaultUser", "userid"))
                 password = props.get(f"{prefix}_USER_PASSWORD", props.get(f"{prefix}_USER_PASS", "P@55w0rd"))
+                if engine_type in ("postgis", "timescaledb") and f"{prefix}_DBNAME" not in props:
+                    user = props.get("POSTGRES_USER_ID", user)
+                    password = props.get("POSTGRES_USER_PASSWORD", password)
                 if engine_type == "mssql" and user == "sa":
                     password = props.get("MSSQL_SA_PASSWORD", password)
 
@@ -506,7 +591,7 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
     rows = []
 
     try:
-        if engine_name in ("postgres", "pgvector", "cockroach"):
+        if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
             dbname = database if database else "pgdb"
             if engine_name == "cockroach":
                 cmd = [
@@ -590,14 +675,17 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
 
         elif engine_name == "mssql":
             dbname = database if database else "mssql"
-            sqlcmd_script = f"""
-            if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then
-                /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P '{password}' -d '{dbname}' -Q "{query}" -s "," -W
-            else
-                /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P '{password}' -d '{dbname}' -Q "{query}" -s "," -W
-            fi
-            """
-            cmd = [container_engine, "exec", container_name, "bash", "-c", sqlcmd_script]
+            sqlcmd_script = (
+                'if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then '
+                '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -d "$1" -Q "$2" -s "," -W; '
+                'else '
+                '/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -d "$1" -Q "$2" -s "," -W; '
+                'fi'
+            )
+            cmd = [
+                container_engine, "exec", "-e", f"SQLCMDPASSWORD={password}", container_name,
+                "bash", "-c", sqlcmd_script, "_", dbname, query
+            ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
             if res.returncode != 0:
                 return {"status": "error", "message": res.stderr.strip() or res.stdout.strip()}
@@ -610,7 +698,12 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
                 rows = [["Query executed successfully."]]
 
         elif engine_name == "redis":
-            cmd = [container_engine, "exec", container_name, "redis-cli", "-a", password] + query.split()
+            try:
+                redis_args = shlex.split(query)
+            except ValueError:
+                redis_args = query.split()
+            env_args = ["-e", f"REDISCLI_AUTH={password}"] if password and password != "REDIS_PASSWORD_VALUE" else []
+            cmd = [container_engine, "exec", *env_args, container_name, "redis-cli", *redis_args]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
             if res.returncode != 0:
                 return {"status": "error", "message": res.stderr.strip() or res.stdout.strip()}
@@ -688,7 +781,7 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
 
 def get_schema_tables(engine_name, container_name, db_info=None):
     """Retrieves list of tables and schemas for the selected database."""
-    if engine_name in ("postgres", "pgvector", "cockroach"):
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
         q = """
         SELECT table_schema, table_name, table_type
         FROM information_schema.tables
@@ -742,8 +835,10 @@ def get_table_structure(engine_name, container_name, schema_name, table_name, db
         return []
 
     schema_name = schema_name or "public"
+    _validate_sql_ident(schema_name, "schema")
+    _validate_sql_ident(table_name, "table")
 
-    if engine_name in ("postgres", "pgvector", "cockroach"):
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
         q = f"""
         SELECT
             c.column_name,
@@ -826,6 +921,8 @@ def get_table_ddl(engine_name, container_name, schema_name, table_name, db_info=
         return "-- No table selected"
 
     schema_name = schema_name or "public"
+    _validate_sql_ident(schema_name, "schema")
+    _validate_sql_ident(table_name, "table")
 
     if engine_name in ("mysql", "mariadb"):
         res = execute_database_query(engine_name, container_name, f"SHOW CREATE TABLE `{schema_name}`.`{table_name}`;", db_info)
@@ -838,7 +935,7 @@ def get_table_ddl(engine_name, container_name, schema_name, table_name, db_info=
         if res.get("status") == "ok" and res.get("rows"):
             return res["rows"][0][0]
 
-    if engine_name in ("postgres", "pgvector", "cockroach"):
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
         cols = get_table_structure(engine_name, container_name, schema_name, table_name, db_info)
         if not cols:
             return f"-- Table '{schema_name}.{table_name}' not found or has no columns"
@@ -888,6 +985,10 @@ def get_table_ddl(engine_name, container_name, schema_name, table_name, db_info=
 
 def seed_mock_data(engine_name, container_name, schema_name, table_name, count=10, db_info=None):
     """Inserts realistic synthetic rows into the target table."""
+    schema_name = schema_name or "public"
+    _validate_sql_ident(schema_name, "schema")
+    _validate_sql_ident(table_name, "table")
+
     try:
         count = max(1, min(int(count), 250))
     except (ValueError, TypeError):
@@ -962,7 +1063,7 @@ def seed_mock_data(engine_name, container_name, schema_name, table_name, count=1
         rows_values.append(f"({', '.join(row_vals)})")
 
     schema_prefix = f"{schema_name}." if schema_name and schema_name != "default" else ""
-    quoted_cols = ", ".join([f'"{c}"' if engine_name in ("postgres", "pgvector", "cockroach") else f"`{c}`" if engine_name in ("mysql", "mariadb") else c for c in col_names])
+    quoted_cols = ", ".join([f'"{c}"' if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach") else f"`{c}`" if engine_name in ("mysql", "mariadb") else c for c in col_names])
     values_str = ",\n".join(rows_values)
     insert_sql = f"INSERT INTO {schema_prefix}{table_name} ({quoted_cols}) VALUES\n{values_str};"
 
@@ -986,7 +1087,7 @@ def dump_database(engine_name, container_name, db_info=None):
     password = (db_info.get("password") if db_info else None) or "P@55w0rd"
     database = (db_info.get("database") if db_info else None) or "pgdb"
 
-    if engine_name in ("postgres", "pgvector"):
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb"):
         cmd = [c_engine, "exec", "-e", f"PGPASSWORD={password}", container_name, "pg_dump", "-U", user, "-d", database, "--clean", "--if-exists"]
         try:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
@@ -996,7 +1097,8 @@ def dump_database(engine_name, container_name, db_info=None):
             pass
 
     elif engine_name in ("mysql", "mariadb"):
-        cmd = [c_engine, "exec", "-e", f"MYSQL_PWD={password}", container_name, "mysqldump", "-u", user, database]
+        dump_bin = "mariadb-dump" if engine_name == "mariadb" else "mysqldump"
+        cmd = [c_engine, "exec", "-e", f"MYSQL_PWD={password}", container_name, dump_bin, "-u", user, database]
         try:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
             if res.returncode == 0 and res.stdout:
@@ -1015,9 +1117,12 @@ def dump_database(engine_name, container_name, db_info=None):
     for t in tables:
         s_name = t.get("schema", "public")
         t_name = t.get("name")
-        ddl = get_table_ddl(engine_name, container_name, s_name, t_name, db_info)
-        fallback_lines.append(ddl)
-        fallback_lines.append("\n")
+        try:
+            ddl = get_table_ddl(engine_name, container_name, s_name, t_name, db_info)
+            fallback_lines.append(ddl)
+            fallback_lines.append("\n")
+        except ValueError:
+            continue
 
     return "\n".join(fallback_lines).encode("utf-8"), f"{container_name}_{database}_dump.sql"
 
@@ -1033,7 +1138,7 @@ def execute_multi_script(engine_name, container_name, script, db_info=None):
     database = (db_info.get("database") if db_info else None) or "pgdb"
 
     start_time = time.time()
-    if engine_name in ("postgres", "pgvector"):
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb"):
         cmd = [c_engine, "exec", "-i", "-e", f"PGPASSWORD={password}", container_name, "psql", "-U", user, "-d", database]
     elif engine_name == "cockroach":
         cmd = [c_engine, "exec", "-i", container_name, "/cockroach/cockroach", "sql", "--insecure", "--database", database]
@@ -1153,7 +1258,7 @@ def test_database_connection(container_name, engine_name, jdbc_url, user=None, p
     elif engine_name == "clickhouse":
         probe_query = "SELECT 1"
     else:
-        probe_query = "SELECT 1 AS connected, current_database();" if engine_name in ("postgres", "pgvector", "cockroach") else "SELECT 1, DATABASE();"
+        probe_query = "SELECT 1 AS connected, current_database();" if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach") else "SELECT 1, DATABASE();"
 
     res = execute_database_query(engine_name, container_name, probe_query, custom_db_info)
     if res.get("status") != "ok":
@@ -1173,6 +1278,172 @@ def test_database_connection(container_name, engine_name, jdbc_url, user=None, p
             "user": target_user,
             "latencyMs": res.get("executionTimeMs", 0)
         }
+    }
+
+
+def get_container_stats(engine=None):
+    """Collects live CPU, memory, and I/O stats for running SpinDB containers."""
+    stats_map = {}
+    runtimes = [engine] if engine in ("docker", "podman") else ["docker", "podman"]
+    for runtime in runtimes:
+        if not shutil.which(runtime):
+            continue
+        cmd = [runtime, "stats", "--no-stream", "--format", "json"]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=6)
+            if res.returncode != 0 or not res.stdout.strip():
+                continue
+            raw = res.stdout.strip()
+            entries = []
+            if raw.startswith("["):
+                entries = json.loads(raw)
+            else:
+                for line in raw.splitlines():
+                    line = line.strip()
+                    if line:
+                        entries.append(json.loads(line))
+            for item in entries:
+                cname = (item.get("Name") or item.get("name") or "").lstrip("/")
+                if not cname or cname in stats_map:
+                    continue
+                stats_map[cname] = {
+                    "name": cname,
+                    "runtime": runtime,
+                    "cpu": item.get("CPUPerc") or item.get("cpu_percent") or "-",
+                    "memUsage": item.get("MemUsage") or item.get("mem_usage") or "-",
+                    "memPerc": item.get("MemPerc") or item.get("mem_percent") or "-",
+                    "netIO": item.get("NetIO") or item.get("net_io") or "-",
+                    "blockIO": item.get("BlockIO") or item.get("block_io") or "-",
+                    "pids": item.get("PIDs") or item.get("pids") or "-",
+                }
+        except Exception:
+            continue
+    return stats_map
+
+
+def get_container_logs(container_name, tail=200, db_info=None):
+    """Retrieves recent container stdout/stderr logs."""
+    if not container_name or not _SAFE_CONTAINER_NAME_RE.match(container_name):
+        return {"status": "error", "message": "Invalid container name."}
+    try:
+        tail_n = max(1, min(int(tail), 1000))
+    except (ValueError, TypeError):
+        tail_n = 200
+    runtime = (db_info.get("runtime") if db_info else None) or resolve_container_engine()
+    try:
+        res = subprocess.run(
+            [runtime, "logs", "--tail", str(tail_n), container_name],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=8
+        )
+        lines = [ANSI_ESCAPE.sub("", l) for l in (res.stdout or "").splitlines()]
+        if res.returncode != 0 and not lines:
+            return {"status": "error", "message": f"Failed to fetch logs for '{container_name}'."}
+        return {"status": "ok", "container": container_name, "logs": lines}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+def explain_database_query(engine_name, container_name, query, db_info=None):
+    """Executes an execution plan (EXPLAIN / EXPLAIN ANALYZE) for supported SQL engines."""
+    clean = (query or "").strip().rstrip(";").strip()
+    if not clean:
+        return {"status": "error", "message": "Query cannot be empty for EXPLAIN."}
+    if ";" in clean:
+        return {"status": "error", "message": "EXPLAIN only accepts a single SQL statement."}
+
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
+        if clean.upper().startswith("EXPLAIN"):
+            explain_sql = clean
+        elif clean.upper().startswith("SELECT") or clean.upper().startswith("WITH"):
+            explain_sql = f"EXPLAIN (ANALYZE, BUFFERS) {clean}" if engine_name != "cockroach" else f"EXPLAIN ANALYZE {clean}"
+        else:
+            explain_sql = f"EXPLAIN {clean}"
+        return execute_database_query(engine_name, container_name, explain_sql, db_info)
+    if engine_name in ("mysql", "mariadb"):
+        explain_sql = clean if clean.upper().startswith("EXPLAIN") else f"EXPLAIN {clean}"
+        return execute_database_query(engine_name, container_name, explain_sql, db_info)
+    if engine_name == "clickhouse":
+        explain_sql = clean if clean.upper().startswith("EXPLAIN") else f"EXPLAIN {clean}"
+        return execute_database_query(engine_name, container_name, explain_sql, db_info)
+    return {"status": "error", "message": f"Execution plan is not supported for '{engine_name}'."}
+
+
+def import_table_data(engine_name, container_name, schema_name, table_name, fmt, raw_data, db_info=None):
+    """Imports CSV or JSON row data into the target table."""
+    schema_name = schema_name or "public"
+    try:
+        _validate_sql_ident(schema_name, "schema")
+        _validate_sql_ident(table_name, "table")
+    except ValueError as ve:
+        return {"status": "error", "message": str(ve)}
+
+    if not raw_data or not str(raw_data).strip():
+        return {"status": "error", "message": "Import data payload is empty."}
+
+    records = []
+    fmt_l = (fmt or "csv").strip().lower()
+    try:
+        if fmt_l == "json":
+            parsed = json.loads(raw_data)
+            if not isinstance(parsed, list) or not parsed:
+                return {"status": "error", "message": "JSON import must be a non-empty array of objects."}
+            records = parsed
+        else:
+            reader = csv.DictReader(io.StringIO(raw_data.strip()))
+            records = list(reader)
+            if not records:
+                return {"status": "error", "message": "CSV import contains no data rows."}
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to parse {fmt_l.upper()} data: {e}"}
+
+    if len(records) > 500:
+        return {"status": "error", "message": "Maximum 500 rows per import batch."}
+
+    cols = list(records[0].keys())
+    try:
+        for c in cols:
+            _validate_sql_ident(c, "column")
+    except ValueError as ve:
+        return {"status": "error", "message": str(ve)}
+
+    if engine_name in ("postgres", "pgvector", "postgis", "timescaledb", "cockroach"):
+        quoted_cols = ", ".join(f'"{c}"' for c in cols)
+        schema_prefix = f'"{schema_name}".' if schema_name and schema_name != "default" else ""
+        target_tbl = f'{schema_prefix}"{table_name}"'
+    elif engine_name in ("mysql", "mariadb"):
+        quoted_cols = ", ".join(f"`{c}`" for c in cols)
+        schema_prefix = f"`{schema_name}`." if schema_name and schema_name != "default" else ""
+        target_tbl = f"{schema_prefix}`{table_name}`"
+    else:
+        quoted_cols = ", ".join(cols)
+        schema_prefix = f"{schema_name}." if schema_name and schema_name != "default" else ""
+        target_tbl = f"{schema_prefix}{table_name}"
+
+    val_rows = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            return {"status": "error", "message": "Each record must be a key-value object."}
+        vals = []
+        for c in cols:
+            v = rec.get(c)
+            if v is None or v == "":
+                vals.append("NULL")
+            elif isinstance(v, bool):
+                vals.append("TRUE" if v else "FALSE")
+            elif isinstance(v, (int, float)):
+                vals.append(str(v))
+            else:
+                vals.append(_sql_escape_str(v))
+        val_rows.append(f"({', '.join(vals)})")
+
+    sql = f"INSERT INTO {target_tbl} ({quoted_cols}) VALUES\n" + ",\n".join(val_rows) + ";"
+    res = execute_database_query(engine_name, container_name, sql, db_info)
+    if res.get("status") != "ok":
+        return {"status": "error", "message": res.get("message", "Import failed.")}
+    return {
+        "status": "ok",
+        "inserted": len(records),
+        "message": f"Imported {len(records)} row(s) into {schema_name}.{table_name}."
     }
 
 
@@ -1196,19 +1467,59 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         # Concise logging to stdout
         sys.stdout.write(f"[STUDIO] {self.address_string()} - {format % args}\n")
 
+    def _apply_cors_headers(self):
+        origin = self.headers.get("Origin")
+        server_port = getattr(self.server, "server_port", 8080)
+        if origin and _is_allowed_origin(origin, server_port):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SpinDB-Token")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
+    def _verify_request_origin(self, require_csrf_if_browser=False):
+        origin = self.headers.get("Origin")
+        server_port = getattr(self.server, "server_port", 8080)
+        if origin and not _is_allowed_origin(origin, server_port):
+            self.send_json({"status": "error", "message": f"Forbidden origin: {origin}"}, status_code=403)
+            return False
+
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
+            self.send_json({"status": "error", "message": "Cross-site request blocked."}, status_code=403)
+            return False
+
+        if require_csrf_if_browser:
+            expected = getattr(self.server, "auth_token", STUDIO_AUTH_TOKEN)
+            provided = self.headers.get("X-SpinDB-Token")
+            if (origin or sec_fetch_site or provided is not None) and provided != expected:
+                self.send_json({"status": "error", "message": "Invalid or missing Studio CSRF token."}, status_code=403)
+                return False
+
+        return True
+
     def send_json(self, data, status_code=200):
         body = json.dumps(data).encode("utf-8")
         try:
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._apply_cors_headers()
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def do_OPTIONS(self):
+        if not self._verify_request_origin(require_csrf_if_browser=False):
+            return
+        self.send_response(204)
+        self._apply_cors_headers()
+        self.end_headers()
+
     def do_GET(self):
+        if not self._verify_request_origin(require_csrf_if_browser=False):
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query_params = urllib.parse.parse_qs(parsed.query)
@@ -1225,6 +1536,8 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                 f"<script>\n"
                 f"  window.__INITIAL_CONTAINERS__ = {json.dumps(containers)};\n"
                 f"  window.__INITIAL_DRIVERS__ = {json.dumps(catalog_copy)};\n"
+                f"  window.__INITIAL_TARGET__ = {json.dumps(getattr(self.server, 'target_container', None))};\n"
+                f"  window.__STUDIO_TOKEN__ = {json.dumps(getattr(self.server, 'auth_token', STUDIO_AUTH_TOKEN))};\n"
                 f"</script>"
             )
             raw_html = get_studio_html()
@@ -1246,6 +1559,20 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             running_names = [c["name"] for c in containers]
             pending = get_active_spin_jobs(running_names)
             self.send_json({"status": "ok", "engine": engine, "containers": containers, "pending": pending})
+            return
+
+        if path == "/api/stats":
+            stats = get_container_stats()
+            self.send_json({"status": "ok", "stats": stats})
+            return
+
+        if path == "/api/container-logs":
+            cname = query_params.get("container", [""])[0]
+            tail = query_params.get("tail", ["200"])[0]
+            containers = get_running_containers()
+            db_info = next((c for c in containers if c["name"] == cname), None)
+            res = get_container_logs(cname, tail, db_info)
+            self.send_json(res, status_code=200 if res.get("status") == "ok" else 400)
             return
 
         if path == "/api/spin-status":
@@ -1283,19 +1610,18 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                     self.send_json(data)
                     return
                 else:
-                    self.send_json({"status": "error", "message": res.stderr.strip() or "Failed to query versions"}, status=500)
+                    self.send_json({"status": "error", "message": res.stderr.strip() or "Failed to query versions"}, status_code=500)
                     return
             except Exception as e:
-                self.send_json({"status": "error", "message": str(e)}, status=500)
+                self.send_json({"status": "error", "message": str(e)}, status_code=500)
                 return
 
         if path == "/api/download-jar":
             engine_key = query_params.get("engine", ["postgres"])[0].lower()
             driver = DRIVER_CATALOG.get(engine_key, DRIVER_CATALOG["postgres"])
             target_url = driver["downloadUrl"]
-            file_name = driver["fileName"]
 
-            # Redirect directly to Maven download or stream
+            # Redirect directly to Maven download
             self.send_response(HTTPStatus.FOUND)
             self.send_header("Location", target_url)
             self.end_headers()
@@ -1317,8 +1643,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             table = query_params.get("table", [""])[0]
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == cname), None)
-            columns = get_table_structure(engine, cname, schema, table, db_info)
-            self.send_json({"status": "ok", "columns": columns, "table": table, "schema": schema})
+            try:
+                columns = get_table_structure(engine, cname, schema, table, db_info)
+                self.send_json({"status": "ok", "columns": columns, "table": table, "schema": schema})
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
             return
 
         if path == "/api/table-ddl":
@@ -1328,8 +1657,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             table = query_params.get("table", [""])[0]
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == cname), None)
-            ddl = get_table_ddl(engine, cname, schema, table, db_info)
-            self.send_json({"status": "ok", "ddl": ddl, "table": table, "schema": schema})
+            try:
+                ddl = get_table_ddl(engine, cname, schema, table, db_info)
+                self.send_json({"status": "ok", "ddl": ddl, "table": table, "schema": schema})
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
             return
 
         if path == "/api/dump":
@@ -1342,7 +1674,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/sql")
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Content-Length", str(len(dump_data)))
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._apply_cors_headers()
             self.end_headers()
             self.wfile.write(dump_data)
             return
@@ -1364,6 +1696,9 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if not self._verify_request_origin(require_csrf_if_browser=True):
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -1383,6 +1718,31 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
 
             result = execute_database_query(engine, cname, query, db_info)
             self.send_json(result)
+            return
+
+        if path == "/api/explain":
+            cname = payload.get("container", "")
+            engine = payload.get("engine", "postgres")
+            query = payload.get("query", "")
+            containers = get_running_containers()
+            db_info = next((c for c in containers if c["name"] == cname), None)
+
+            result = explain_database_query(engine, cname, query, db_info)
+            self.send_json(result)
+            return
+
+        if path == "/api/import-data":
+            cname = payload.get("container", "")
+            engine = payload.get("engine", "postgres")
+            schema = payload.get("schema", "")
+            table = payload.get("table", "")
+            fmt = payload.get("format", "csv")
+            data = payload.get("data", "")
+            containers = get_running_containers()
+            db_info = next((c for c in containers if c["name"] == cname), None)
+
+            result = import_table_data(engine, cname, schema, table, fmt, data, db_info)
+            self.send_json(result, status_code=200 if result.get("status") == "ok" else 400)
             return
 
         if path == "/api/reconnect":
@@ -1407,8 +1767,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             count = payload.get("count", 10)
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == cname), None)
-            res = seed_mock_data(engine, cname, schema, table, count, db_info)
-            self.send_json(res)
+            try:
+                res = seed_mock_data(engine, cname, schema, table, count, db_info)
+                self.send_json(res)
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
             return
 
         if path == "/api/execute-script":
@@ -1531,7 +1894,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                             if len(job_record["logs"]) > 100:
                                 job_record["logs"].pop(0)
 
-                            l_lower = line.lower()
+                            l_lower = clean_line.lower()
                             if any(k in l_lower for k in ("copying blob", "pulling", "downloading", "extracting", "trying to pull")):
                                 job_record["status"] = "pulling"
                             elif any(k in l_lower for k in ("waiting", "healthcheck", "starting container", "allocating")):
@@ -1586,8 +1949,9 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-class ReusableHTTPServer(HTTPServer):
+class ReusableHTTPServer(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 
 def run_studio_server(port=8080, target_container=None, auto_open=False):
@@ -1605,6 +1969,9 @@ def run_studio_server(port=8080, target_container=None, auto_open=False):
     if not httpd:
         sys.stderr.write(f"[ERROR] Could not bind SpinDB Web Studio to any port in range {port}-{port+50}\n")
         sys.exit(1)
+
+    httpd.target_container = target_container
+    httpd.auth_token = STUDIO_AUTH_TOKEN
 
     url = f"http://127.0.0.1:{target_port}"
 

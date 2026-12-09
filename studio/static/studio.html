@@ -1022,6 +1022,43 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       opacity: 1;
       transform: translateY(0);
     }
+
+    /* Light Theme Support */
+    body.light-theme {
+      --bg-primary: #f1f5f9;
+      --bg-secondary: #ffffff;
+      --bg-tertiary: #e2e8f0;
+      --bg-accent: #f8fafc;
+      --border-color: #cbd5e1;
+      --border-focus: #0284c7;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent-cyan: #0284c7;
+      --code-bg: #f8fafc;
+    }
+    body.light-theme .sql-editor,
+    body.light-theme .code-snippet-box,
+    body.light-theme pre {
+      background-color: var(--code-bg) !important;
+      color: var(--text-primary) !important;
+    }
+    body.light-theme .result-table th {
+      background-color: #e2e8f0;
+      color: #0f172a;
+    }
+    body.light-theme .result-table td {
+      color: #1e293b;
+    }
+    .stats-pill {
+      font-size: 0.74rem;
+      font-family: var(--font-mono);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: var(--accent-cyan);
+    }
   </style>
 </head>
 <body>
@@ -1035,6 +1072,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     <div class="header-actions">
       <button class="btn-success" onclick="openSpinModal()">+ Spin New DB</button>
       <button class="btn-secondary" id="btn-rescan-header" onclick="rescanAllContainers(true)" title="Rescans Docker & Podman for active database containers and refreshes the tree navigator">🔄 Rescan Running DBs</button>
+      <button class="btn-secondary" id="btn-theme-toggle" onclick="toggleTheme()" title="Toggle Light / Dark theme">☀️ Light</button>
       <a href="/docs" target="_blank" style="text-decoration:none;">
         <button class="btn-secondary">📘 Guide</button>
       </a>
@@ -1068,11 +1106,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       <!-- Database Status & Parameters Card -->
       <section class="card">
         <div class="card-title">
-          <div style="display:flex; align-items:center; gap:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span id="selected-db-title">No Database Selected</span>
             <span id="selected-db-badge" class="engine-badge" style="display:none;"></span>
+            <span id="selected-db-stats" class="stats-pill" style="display:none;"></span>
           </div>
           <div style="display:flex; gap:8px;" id="container-controls">
+            <button class="btn-secondary" id="btn-container-logs" style="display:none;" onclick="openContainerLogsModal()" title="View live container stdout/stderr logs">📋 Logs</button>
             <button class="btn-secondary" id="btn-restart" style="display:none;" onclick="handleContainerAction('restart')">Restart</button>
             <button class="btn-danger" id="btn-stop" style="display:none;" onclick="handleContainerAction('stop')">Stop</button>
           </div>
@@ -1171,6 +1211,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           <div id="table-context-info" style="font-size:0.82rem; color:var(--accent-cyan); font-family:var(--font-mono); display:none; align-items:center; gap:8px;">
             <span>Target Table: <b id="context-table-name" style="color:#fff;"></b></span>
             <button class="btn-secondary" id="btn-seed-data" onclick="openSeedModal()" style="padding:3px 10px; font-size:0.75rem; border-color:var(--accent-emerald); color:#34d399;" title="Generate synthetic test rows">🌱 Seed Mock Data</button>
+            <button class="btn-secondary" id="btn-import-data" onclick="openImportDataModal()" style="padding:3px 10px; font-size:0.75rem; border-color:var(--accent-cyan); color:var(--accent-cyan);" title="Import CSV or JSON rows into target table">📤 Import CSV/JSON</button>
           </div>
         </div>
 
@@ -1187,12 +1228,14 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
               <button class="btn-secondary" onclick="presetQuery('version')">Select Version</button>
               <button class="btn-secondary" onclick="presetQuery('sample')">Sample SELECT</button>
               <button class="btn-secondary" onclick="openHistoryModal()" title="View executed query history">⏱️ History</button>
+              <button class="btn-secondary" onclick="openBookmarksModal()" title="Save & load bookmarked SQL queries">⭐ Bookmarks</button>
               <button class="btn-secondary" onclick="openSqlSnippetsModal()" title="Common SQL snippet templates">💡 Snippets</button>
               <button class="btn-secondary" onclick="openScriptRunnerModal()" title="Execute multi-statement SQL script / DDL">📜 Run Script</button>
             </div>
             <div style="display:flex; gap:8px;">
               <button class="btn-secondary" onclick="exportResultsCsv()">📥 Export CSV</button>
               <button class="btn-secondary" onclick="clearEditor()">🧹 Clear</button>
+              <button class="btn-secondary" onclick="explainQuery()" title="Show execution plan (EXPLAIN)">⚡ Explain</button>
               <button class="btn-success" onclick="runQuery()" title="Shortcut: Ctrl + Enter">▶ Run Query (Ctrl+Enter)</button>
             </div>
           </div>
@@ -1298,10 +1341,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           <option value="mssql">Microsoft SQL Server</option>
           <option value="cockroach">CockroachDB</option>
           <option value="pgvector">pgvector (AI Vector)</option>
+          <option value="postgis">PostGIS (Spatial GIS)</option>
+          <option value="timescaledb">TimescaleDB (Time-Series)</option>
           <option value="mongodb">MongoDB</option>
           <option value="redis">Redis / Valkey</option>
           <option value="oracle">Oracle Free</option>
           <option value="snowflake">Snowflake Emulator</option>
+          <option value="duckdb">DuckDB (Analytics)</option>
           <option value="databricks">Databricks Spark</option>
         </select>
       </div>
@@ -1476,6 +1522,61 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     </div>
   </div>
 
+  <!-- Container Logs Modal -->
+  <div class="modal-backdrop" id="container-logs-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <span>📋 Container Logs: <b id="container-logs-name" style="color:var(--accent-cyan);"></b></span>
+        <span style="cursor:pointer;" onclick="closeContainerLogsModal()">✕</span>
+      </div>
+      <pre id="container-logs-output" style="background:#0b1120; color:#e2e8f0; font-family:var(--font-mono); font-size:0.78rem; padding:12px; border-radius:6px; border:1px solid var(--border-color); height:360px; overflow-y:auto; white-space:pre-wrap; margin:0; line-height:1.45;"></pre>
+      <div class="modal-footer" style="margin-top:14px; justify-content:space-between;">
+        <button class="btn-secondary" onclick="refreshContainerLogs()">🔄 Refresh Logs</button>
+        <button class="btn-secondary" onclick="closeContainerLogsModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Query Bookmarks Modal -->
+  <div class="modal-backdrop" id="bookmarks-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <span>⭐ Saved Query Bookmarks</span>
+        <span style="cursor:pointer;" onclick="closeBookmarksModal()">✕</span>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input type="text" id="bookmark-title-input" class="form-control" placeholder="Bookmark title for current SQL editor query..." />
+        <button class="btn-success" onclick="saveCurrentBookmark()">💾 Save Current</button>
+      </div>
+      <div id="bookmarks-list" style="max-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-footer" style="margin-top:14px;">
+        <button class="btn-secondary" onclick="closeBookmarksModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import CSV / JSON Modal -->
+  <div class="modal-backdrop" id="import-data-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <span>📤 Import CSV / JSON Rows</span>
+        <span style="cursor:pointer;" onclick="closeImportDataModal()">✕</span>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:0.84rem; color:var(--text-secondary);">
+        <span>Target Table: <b id="import-target-table" style="color:var(--accent-cyan); font-family:var(--font-mono);"></b></span>
+        <select id="import-format-select" class="form-control" style="width:140px; padding:4px 8px;">
+          <option value="csv" selected>CSV (with header)</option>
+          <option value="json">JSON Array</option>
+        </select>
+      </div>
+      <textarea id="import-data-text" class="sql-editor" style="height:210px;" placeholder="id,name&#10;1,Alice&#10;2,Bob"></textarea>
+      <div class="modal-footer" style="margin-top:14px;">
+        <button class="btn-secondary" onclick="closeImportDataModal()">Cancel</button>
+        <button class="btn-success" id="btn-import-submit" onclick="submitImportData()">📤 Import Rows</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast">Notification</div>
 
@@ -1507,19 +1608,57 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       activeDdl: "",
       currentSnippetLang: "spring",
       treeFilter: "",
-      pendingSpins: []
+      pendingSpins: [],
+      statsByContainer: {}
     };
 
+    function getApiHeaders() {
+      const headers = { "Content-Type": "application/json" };
+      if (window.__STUDIO_TOKEN__) {
+        headers["X-SpinDB-Token"] = window.__STUDIO_TOKEN__;
+      }
+      return headers;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function applySavedTheme() {
+      const saved = localStorage.getItem("spindb_theme") || "dark";
+      const btn = document.getElementById("btn-theme-toggle");
+      if (saved === "light") {
+        document.body.classList.add("light-theme");
+        if (btn) btn.textContent = "🌙 Dark";
+      } else {
+        document.body.classList.remove("light-theme");
+        if (btn) btn.textContent = "☀️ Light";
+      }
+    }
+
+    function toggleTheme() {
+      const next = document.body.classList.contains("light-theme") ? "dark" : "light";
+      localStorage.setItem("spindb_theme", next);
+      applySavedTheme();
+    }
+
     function initApp() {
+      applySavedTheme();
       // 1. Immediately hydrate with server-injected data on page load
       if (window.__INITIAL_CONTAINERS__ && window.__INITIAL_DRIVERS__) {
         state.containers = window.__INITIAL_CONTAINERS__;
         state.drivers = window.__INITIAL_DRIVERS__;
         if (state.containers.length > 0) {
-          const first = state.containers[0];
-          state.connectedDbs = { [first.name]: true };
-          state.treeExpanded = { ["c:" + first.name]: true };
-          selectContainer(first, true);
+          const initial = (window.__INITIAL_TARGET__ &&
+            state.containers.find(c => c.name === window.__INITIAL_TARGET__)) || state.containers[0];
+          state.connectedDbs = { [initial.name]: true };
+          state.treeExpanded = { ["c:" + initial.name]: true };
+          selectContainer(initial, true);
         } else {
           showEmptyDatabaseState();
         }
@@ -1531,7 +1670,9 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
       // 2. Initial background load and silent polling
       loadAllData(false);
+      refreshContainerStats();
       setInterval(() => loadAllData(false), 3500);
+      setInterval(refreshContainerStats, 7000);
     }
 
     window.addEventListener('error', function(event) {
@@ -1573,6 +1714,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       switch ((engine || "").toLowerCase()) {
         case "postgres":
         case "pgvector":
+        case "postgis":
+        case "timescaledb":
           return "🐘";
         case "redis":
           return "🔴";
@@ -1587,6 +1730,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           return "⭕";
         case "mongodb":
           return "🍃";
+        case "cockroach":
+          return "🪳";
+        case "snowflake":
+        case "duckdb":
+          return "❄️";
+        case "databricks":
+          return "🧱";
         default:
           return "🗄️";
       }
@@ -1924,8 +2074,11 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       // Container buttons
       const btnStop = document.getElementById("btn-stop");
       const btnRestart = document.getElementById("btn-restart");
+      const btnLogs = document.getElementById("btn-container-logs");
       if (btnStop) btnStop.style.display = c.isRunning ? "inline-flex" : "none";
       if (btnRestart) btnRestart.style.display = c.isRunning ? "inline-flex" : "none";
+      if (btnLogs) btnLogs.style.display = "inline-flex";
+      updateSelectedStatsBadge(c.name);
 
       // JDBC Input: retain user's edited/appended URL if available!
       const jdbcInput = document.getElementById("jdbc-input");
@@ -2322,7 +2475,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       try {
         const res = await fetch("/api/reconnect", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({
             container: state.selectedContainer.name,
             engine: state.selectedContainer.engine,
@@ -2454,7 +2607,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       try {
         const res = await fetch("/api/download-driver", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({ engine })
         });
         const data = await res.json();
@@ -2753,7 +2906,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       try {
         const res = await fetch("/api/query", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({
             container: state.selectedContainer.name,
             engine: state.selectedContainer.engine,
@@ -2993,7 +3146,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       try {
         const res = await fetch("/api/seed-mock-data", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({
             container: c.name,
             engine: c.engine,
@@ -3208,7 +3361,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       try {
         const res = await fetch("/api/execute-script", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({
             container: c.name,
             engine: c.engine,
@@ -3259,7 +3412,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
         else if (engine === "mongodb") editor.value = "db.getCollectionNames();";
         else editor.value = "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('information_schema', 'pg_catalog') ORDER BY table_name;";
       } else if (type === "version") {
-        if (engine === "postgres" || engine === "pgvector" || engine === "cockroach") editor.value = "SELECT version();";
+        if (["postgres", "pgvector", "postgis", "timescaledb", "cockroach", "duckdb"].includes(engine)) editor.value = "SELECT version();";
         else if (engine === "mysql" || engine === "mariadb") editor.value = "SELECT VERSION(), CURRENT_USER();";
         else if (engine === "clickhouse") editor.value = "SELECT version();";
         else if (engine === "mssql") editor.value = "SELECT @@VERSION;";
@@ -3315,7 +3468,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       try {
         const res = await fetch("/api/container-action", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({ action, name })
         });
         const data = await res.json();
@@ -3532,7 +3685,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       try {
         const res = await fetch("/api/spin", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({ engine, name, port, version })
         });
         const data = await res.json();
@@ -3627,7 +3780,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       try {
         await fetch("/api/dismiss-spin", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getApiHeaders(),
           body: JSON.stringify({ jobId })
         });
         state.pendingSpins = (state.pendingSpins || []).filter(p => p.id !== jobId);
@@ -3640,6 +3793,272 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
 
     function dismissActiveSpinJob() {
       if (activeSpinLogJobId) dismissSpinJob(activeSpinLogJobId);
+    }
+
+    /* Container Telemetry & Logs */
+    async function refreshContainerStats() {
+      try {
+        const res = await fetch("/api/stats");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === "ok" && data.stats) {
+          state.statsByContainer = data.stats;
+          if (state.selectedContainer) {
+            updateSelectedStatsBadge(state.selectedContainer.name);
+          }
+        }
+      } catch (e) {
+        // Ignore transient background telemetry errors
+      }
+    }
+
+    function updateSelectedStatsBadge(name) {
+      const el = document.getElementById("selected-db-stats");
+      if (!el) return;
+      const st = state.statsByContainer && state.statsByContainer[name];
+      if (!st) {
+        el.style.display = "none";
+        return;
+      }
+      el.textContent = `CPU ${st.cpu} | MEM ${st.memUsage}`;
+      el.style.display = "inline-block";
+    }
+
+    async function openContainerLogsModal() {
+      if (!state.selectedContainer) {
+        showToast("Please select a container first.", true);
+        return;
+      }
+      const modal = document.getElementById("container-logs-modal");
+      const nameEl = document.getElementById("container-logs-name");
+      if (nameEl) nameEl.textContent = state.selectedContainer.name;
+      if (modal) modal.classList.add("show");
+      await refreshContainerLogs();
+    }
+
+    function closeContainerLogsModal() {
+      const modal = document.getElementById("container-logs-modal");
+      if (modal) modal.classList.remove("show");
+    }
+
+    async function refreshContainerLogs() {
+      if (!state.selectedContainer) return;
+      const out = document.getElementById("container-logs-output");
+      if (out) out.textContent = "Loading container logs...";
+      try {
+        const res = await fetch(`/api/container-logs?container=${encodeURIComponent(state.selectedContainer.name)}&tail=200`);
+        const data = await res.json();
+        if (out) {
+          if (data.status === "ok") {
+            out.textContent = (data.logs && data.logs.length > 0) ? data.logs.join("\n") : "(No container output yet)";
+            out.scrollTop = out.scrollHeight;
+          } else {
+            out.textContent = data.message || "Unable to fetch container logs.";
+          }
+        }
+      } catch (err) {
+        if (out) out.textContent = "Error fetching logs: " + err.message;
+      }
+    }
+
+    /* Query Explain Plan */
+    async function explainQuery() {
+      if (!state.selectedContainer) {
+        showToast("Please select a running database first.", true);
+        return;
+      }
+      const editor = document.getElementById("sql-editor");
+      const query = editor ? editor.value.trim() : "";
+      if (!query) {
+        showToast("Enter a SQL query to explain.", true);
+        return;
+      }
+      switchViewTab("data");
+      const errorBox = document.getElementById("error-box");
+      const resultTable = document.getElementById("result-table");
+      const emptyState = document.getElementById("empty-state");
+      const meta = document.getElementById("results-meta");
+      const timer = document.getElementById("results-timer");
+      if (meta) meta.textContent = "Running EXPLAIN plan...";
+      if (errorBox) errorBox.style.display = "none";
+
+      try {
+        const res = await fetch("/api/explain", {
+          method: "POST",
+          headers: getApiHeaders(),
+          body: JSON.stringify({
+            container: state.selectedContainer.name,
+            engine: state.selectedContainer.engine,
+            query: query
+          })
+        });
+        const data = await res.json();
+        if (data.status === "error") {
+          if (meta) meta.textContent = "Explain error";
+          if (resultTable) resultTable.style.display = "none";
+          if (emptyState) emptyState.style.display = "none";
+          if (errorBox) {
+            errorBox.textContent = data.message;
+            errorBox.style.display = "block";
+          }
+          return;
+        }
+        state.lastQueryResult = data;
+        if (meta) meta.textContent = `Execution Plan (${data.rowCount} line${data.rowCount === 1 ? '' : 's'})`;
+        if (timer) timer.textContent = `⏱ ${data.executionTimeMs || 0} ms`;
+        if (emptyState) emptyState.style.display = "none";
+        if (errorBox) errorBox.style.display = "none";
+        state.gridData = { columns: data.columns, rows: data.rows };
+        state.gridPage = 1;
+        renderFilteredGrid();
+      } catch (err) {
+        if (errorBox) {
+          errorBox.textContent = err.message;
+          errorBox.style.display = "block";
+        }
+      }
+    }
+
+    /* Saved Query Bookmarks */
+    function getSavedBookmarks() {
+      try {
+        return JSON.parse(localStorage.getItem("spindb_query_bookmarks") || "[]");
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function openBookmarksModal() {
+      const modal = document.getElementById("bookmarks-modal");
+      renderBookmarksList();
+      if (modal) modal.classList.add("show");
+    }
+
+    function closeBookmarksModal() {
+      const modal = document.getElementById("bookmarks-modal");
+      if (modal) modal.classList.remove("show");
+    }
+
+    function renderBookmarksList() {
+      const list = document.getElementById("bookmarks-list");
+      if (!list) return;
+      const bookmarks = getSavedBookmarks();
+      if (bookmarks.length === 0) {
+        list.innerHTML = `<div style="padding:20px; text-align:center; color:var(--text-muted); font-size:0.85rem;">No bookmarked queries yet. Enter a title above to save your current query.</div>`;
+        return;
+      }
+      list.innerHTML = "";
+      bookmarks.forEach(item => {
+        const div = document.createElement("div");
+        div.style.cssText = "background:var(--bg-primary); border:1px solid var(--border-color); border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:flex-start; gap:10px;";
+        div.innerHTML = `
+          <div style="flex:1; cursor:pointer;">
+            <div style="font-weight:600; font-size:0.85rem; color:var(--accent-cyan); margin-bottom:4px;">${escapeHtml(item.title)}</div>
+            <pre style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary); white-space:pre-wrap; margin:0;">${escapeHtml(item.query)}</pre>
+          </div>
+          <button class="btn-danger" style="padding:3px 8px; font-size:0.74rem;">Delete</button>
+        `;
+        div.firstElementChild.onclick = () => {
+          loadHistoryQuery(item.query);
+          closeBookmarksModal();
+        };
+        div.querySelector("button").onclick = () => deleteBookmark(item.id);
+        list.appendChild(div);
+      });
+    }
+
+    function saveCurrentBookmark() {
+      const editor = document.getElementById("sql-editor");
+      const titleInput = document.getElementById("bookmark-title-input");
+      const query = editor ? editor.value.trim() : "";
+      const title = titleInput ? titleInput.value.trim() : "";
+      if (!query) {
+        showToast("SQL editor is empty.", true);
+        return;
+      }
+      if (!title) {
+        showToast("Please enter a bookmark title.", true);
+        return;
+      }
+      const bookmarks = getSavedBookmarks();
+      bookmarks.unshift({ id: Date.now(), title, query });
+      localStorage.setItem("spindb_query_bookmarks", JSON.stringify(bookmarks.slice(0, 50)));
+      if (titleInput) titleInput.value = "";
+      renderBookmarksList();
+      showToast(`Saved bookmark '${title}'.`);
+    }
+
+    function deleteBookmark(id) {
+      const bookmarks = getSavedBookmarks().filter(b => b.id !== id);
+      localStorage.setItem("spindb_query_bookmarks", JSON.stringify(bookmarks));
+      renderBookmarksList();
+    }
+
+    /* CSV / JSON Row Import */
+    function openImportDataModal() {
+      if (!state.selectedTable) {
+        showToast("Please select a table in the database tree first.", true);
+        return;
+      }
+      const modal = document.getElementById("import-data-modal");
+      const target = document.getElementById("import-target-table");
+      if (target) target.textContent = `${state.selectedTable.schema}.${state.selectedTable.table}`;
+      if (modal) modal.classList.add("show");
+    }
+
+    function closeImportDataModal() {
+      const modal = document.getElementById("import-data-modal");
+      if (modal) modal.classList.remove("show");
+    }
+
+    async function submitImportData() {
+      if (!state.selectedTable) return;
+      const c = state.selectedTable.container;
+      const schema = state.selectedTable.schema;
+      const table = state.selectedTable.table;
+      const fmtEl = document.getElementById("import-format-select");
+      const textEl = document.getElementById("import-data-text");
+      const fmt = fmtEl ? fmtEl.value : "csv";
+      const dataText = textEl ? textEl.value : "";
+      if (!dataText.trim()) {
+        showToast("Paste CSV or JSON rows first.", true);
+        return;
+      }
+      const btn = document.getElementById("btn-import-submit");
+      if (btn) {
+        btn.textContent = "⏳ Importing...";
+        btn.disabled = true;
+      }
+      try {
+        const res = await fetch("/api/import-data", {
+          method: "POST",
+          headers: getApiHeaders(),
+          body: JSON.stringify({
+            container: c.name,
+            engine: c.engine,
+            schema: schema,
+            table: table,
+            format: fmt,
+            data: dataText
+          })
+        });
+        const data = await res.json();
+        if (data.status === "ok") {
+          showToast(data.message || "Rows imported!");
+          closeImportDataModal();
+          switchViewTab("data");
+          loadTableData(c, schema, table);
+        } else {
+          showToast(`Import failed: ${data.message}`, true);
+        }
+      } catch (err) {
+        showToast(`Import error: ${err.message}`, true);
+      } finally {
+        if (btn) {
+          btn.textContent = "📤 Import Rows";
+          btn.disabled = false;
+        }
+      }
     }
 
     function showToast(msg, isError = false) {

@@ -19,13 +19,14 @@ source "${PROJECT_ROOT}/lib/port.sh"
 source "${PROJECT_ROOT}/lib/versions.sh"
 source "${PROJECT_ROOT}/lib/lifecycle.sh"
 
-PROPERTIES_FILE="${PROJECT_ROOT}/Database.properties"
+# Optional PROPERTIES_FILE can be set via environment variable; otherwise lib/config.sh
+# resolves local overrides first and falls back per-key to Database.properties.
+PROPERTIES_FILE="${PROPERTIES_FILE:-}"
 
 # Default configuration
 CONTAINER_DB_TYPE="mysql"
 CONTAINER_DB_VERSION="latest"
 CONTAINER_DB_NAME=""
-EXPLICIT_NAME=false
 CONTAINER_DB_PORT=""
 EXPLICIT_PORT=false
 CONTAINER_IMAGE_NAME=""
@@ -35,10 +36,63 @@ DATA_VOLUME=""
 HOST_BIND="127.0.0.1"
 RESOURCE_MEMORY=""
 RESOURCE_CPUS=""
+TTL_DURATION=""
+SEED_FILE=""
+INIT_DIR=""
+NETWORK_NAME=""
 FORCE_RECREATE=false
 FORCE_REBUILD=false
+# shellcheck disable=SC2034
 PREFLIGHT_ONLY=false
 ENABLE_HEALTHCHECK=true
+
+require_arg() {
+  if [[ "$2" -lt 2 ]]; then
+    log_error "Option '$1' requires a value."
+    exit 1
+  fi
+}
+
+_parse_ttl_seconds() {
+  local raw="${1,,}"
+  local num
+  if [[ "${raw}" =~ ^([0-9]+)s?$ ]]; then
+    echo "${BASH_REMATCH[1]}"
+  elif [[ "${raw}" =~ ^([0-9]+)m$ ]]; then
+    num="${BASH_REMATCH[1]}"
+    echo "$((num * 60))"
+  elif [[ "${raw}" =~ ^([0-9]+)h$ ]]; then
+    num="${BASH_REMATCH[1]}"
+    echo "$((num * 3600))"
+  elif [[ "${raw}" =~ ^([0-9]+)d$ ]]; then
+    num="${BASH_REMATCH[1]}"
+    echo "$((num * 86400))"
+  else
+    return 1
+  fi
+}
+
+_vendor_dir_for_engine() {
+  case "$(normalize_engine_name "$1")" in
+    mysql)       echo "MYSQL" ;;
+    mariadb)     echo "MariaDB" ;;
+    postgres)    echo "PostgreSQL" ;;
+    pgvector)    echo "pgvector" ;;
+    postgis)     echo "PostGIS" ;;
+    timescaledb) echo "TimescaleDB" ;;
+    mssql)       echo "SqlServer" ;;
+    oracle)      echo "Oracle" ;;
+    mongodb)     echo "MongoDB" ;;
+    db2)         echo "IBMDB2" ;;
+    redis)       echo "Redis" ;;
+    clickhouse)  echo "ClickHouse" ;;
+    cockroach)   echo "CockroachDB" ;;
+    snowflake)   echo "Snowflake" ;;
+    databricks)  echo "Databricks" ;;
+    duckdb)      echo "DuckDB" ;;
+    *)           echo "" ;;
+  esac
+}
 
 show_usage() {
   echo -e "$(cat << EOF
@@ -54,14 +108,17 @@ ${CLR_BOLD}DATABASE & CACHE ENGINES (-t, --database-type):${CLR_RESET}
   * mariadb       - MariaDB Relational Database (Default port: 3306)
   * postgres      - PostgreSQL Object-Relational Database (Default port: 5432)
   * pgvector      - PostgreSQL with pgvector Vector Embeddings (Default port: 5432)
+  * postgis       - PostgreSQL with PostGIS Spatial/GIS Extensions (Default port: 5432)
+  * timescaledb   - PostgreSQL with TimescaleDB Time-Series Extensions (Default port: 5432)
   * mssql         - Microsoft SQL Server (Default port: 1433)
   * oracle        - Oracle Autonomous Database Free (Default port: 1521)
   * mongodb       - MongoDB Document NoSQL Database (Default port: 27017)
   * db2           - IBM DB2 Enterprise Database (Default port: 50000)
   * redis         - Redis / Valkey In-Memory Key-Value & Cache (Default port: 6379)
-  * clickhouse    - ClickHouse Columnar OLAP Analytics Database (Default port: 8123)
+  * clickhouse    - ClickHouse Columnar OLAP Analytics Database (Default port: 8123, Native: 9000)
   * cockroach     - CockroachDB Distributed SQL Database (Default port: 26257, Web UI: 8080)
   * snowflake     - Snowflake Local Emulator with DuckDB Engine (Default port: 8080)
+  * duckdb        - DuckDB Analytical SQL Engine & Local Endpoint (Default port: 8080)
   * databricks    - Databricks Local Engine: Apache Spark + Delta Lake (Default port: 10000, UI: 4040)
 
 ${CLR_BOLD}OPTIONS:${CLR_RESET}
@@ -77,50 +134,47 @@ ${CLR_BOLD}OPTIONS:${CLR_RESET}
   -d, --data-dir, --volume <vol>   Host directory or named volume for data persistence
   -m, --memory <limit>             Container memory limit (e.g. 512m, 2g)
   --cpus <limit>                   Container CPU limit (e.g. 1.5, 2.0)
+  --ttl <duration>                 Expiration TTL label for prune --expired (e.g. 30m, 2h, 1d)
+  --seed <sql-file>                Execute a seed SQL/script file once container is healthy
+  --init-dir <dir>                 Mount custom initialization scripts into entrypoint init dir
+  --network <name>                 Attach container to a named container network (auto-created)
   -f, --force                      Force recreate container if name already exists
-  --rebuild                        Force image build instead of fast runtime launch
+  --rebuild                        Build local SpinDB Dockerfile image instead of fast pull
   --versions, --list-versions      List available database image versions & variants
   --no-healthcheck                 Disable container OCI healthcheck probes
   -c, --check, --preflight         Run host environment & library pre-flight checkup only
   -h, --help                       Show this help message
 
 ${CLR_BOLD}CONTAINER LIFECYCLE & DISCOVERY SUBCOMMANDS:${CLR_RESET}
-  spinctl status [name]            View running database containers
+  spinctl status [--json] [name]   View running database containers (table or JSON)
   spinctl start <name>             Start a stopped database container
   spinctl restart <name>           Restart a database container
   spinctl stop [name|--all]        Stop running database container(s)
   spinctl logs [name]              Tail database container logs
   spinctl rm [name|--all]          Stop and remove database container(s)
+  spinctl prune [--expired]        Remove stopped containers (or only TTL-expired instances)
   spinctl connect <name>           Launch interactive client shell inside container
-  spinctl env <name>               Print connection strings and environment variables
-  spinctl versions [vendor] [filter] List available database image versions & variants
+  spinctl env <name> [--format]    Print connection env vars (--format env|json|jdbc)
+  spinctl seed <name> <file>       Execute seed script against a running container
+  spinctl snapshot <cmd> [args]    Create, restore, list, or remove database snapshots
+  spinctl up|down [-f spindb.yaml] Orchestrate multi-database stacks from spindb.yaml
+  spinctl versions [vendor] [flt]  List available database image versions & variants
   spinctl studio [options]         Launch browser-based SQL Client UI (DBeaver-style Web Studio)
   spinctl ui [name]                Alias for studio (pre-select specific database)
 
 ${CLR_BOLD}EXAMPLES:${CLR_RESET}
-  # Spin up PostgreSQL 16 on port 5432:
-  spinctl -t postgres -v 16 -p 5432 -n dev-pg
+  # Spin up PostgreSQL 16 on port 5432 with 2-hour TTL:
+  spinctl -t postgres -v 16 -p 5432 -n dev-pg --ttl 2h
 
   # Launch SpinDB Web Studio (Browser-based SQL Client UI):
   spinctl studio
 
-  # Open Web Studio targeting a specific database container:
-  spinctl ui dev-pg
+  # Spin up multi-database stack from spindb.yaml:
+  spinctl up -f spindb.yaml
 
-  # Spin up PostgreSQL 16.1 on auto-allocated port:
-  spinctl -t postgres -v 16.1
-
-  # List available versions and variants for PostgreSQL:
-  spinctl versions postgres
-
-  # List all 13 supported database engines:
-  spinctl versions
-
-  # Spin up pgvector AI vector database:
-  spinctl -t pgvector -p 5432 -n dev-vector
-
-  # Spin up Redis cache on port 6379:
-  spinctl -t redis -p 6379 -n dev-redis
+  # Create and restore a database snapshot:
+  spinctl snapshot create dev-pg before-migration
+  spinctl snapshot restore dev-pg before-migration
 
   # Connect directly to container database CLI:
   spinctl connect dev-pg
@@ -128,10 +182,20 @@ EOF
 )"
 }
 
+# Allow leading -e / --engine before subcommand routing (e.g. spinctl -e docker status --json)
+if [[ "$#" -ge 2 ]]; then
+  case "${1,,}" in
+    -e|--engine)
+      CONTAINER_ENGINE="$2"
+      shift 2
+      ;;
+  esac
+fi
+
 # Check for lifecycle and discovery subcommands first
 if [[ "$#" -gt 0 ]]; then
   case "${1,,}" in
-    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web)
+    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web|snapshot|up|down|compose|seed|prune)
       handle_lifecycle_command "$@"
       ;;
   esac
@@ -141,24 +205,28 @@ fi
 while [[ $# -gt 0 ]]; do
   case "${1,,}" in
     -t|--database-type)
+      require_arg "$1" "$#"
       CONTAINER_DB_TYPE="$2"
       shift 2
       ;;
     -v|--database-version)
+      require_arg "$1" "$#"
       CONTAINER_DB_VERSION="$2"
       shift 2
       ;;
     -n|--database-name)
+      require_arg "$1" "$#"
       CONTAINER_DB_NAME="$2"
-      EXPLICIT_NAME=true
       shift 2
       ;;
     -p|--docker-port|--port)
+      require_arg "$1" "$#"
       CONTAINER_DB_PORT="$2"
       EXPLICIT_PORT=true
       shift 2
       ;;
     -b|--bind|--host-ip)
+      require_arg "$1" "$#"
       HOST_BIND="$2"
       shift 2
       ;;
@@ -167,27 +235,53 @@ while [[ $# -gt 0 ]]; do
       shift 1
       ;;
     -i|--image-name)
+      require_arg "$1" "$#"
       CONTAINER_IMAGE_NAME="$2"
       shift 2
       ;;
     -r|--image-repo)
+      require_arg "$1" "$#"
       CONTAINER_REPO_NAME="$2"
       shift 2
       ;;
     -e|--engine)
+      require_arg "$1" "$#"
       CONTAINER_ENGINE="$2"
       shift 2
       ;;
     -d|--data-dir|--volume)
+      require_arg "$1" "$#"
       DATA_VOLUME="$2"
       shift 2
       ;;
     -m|--memory)
+      require_arg "$1" "$#"
       RESOURCE_MEMORY="$2"
       shift 2
       ;;
     --cpus)
+      require_arg "$1" "$#"
       RESOURCE_CPUS="$2"
+      shift 2
+      ;;
+    --ttl)
+      require_arg "$1" "$#"
+      TTL_DURATION="$2"
+      shift 2
+      ;;
+    --seed)
+      require_arg "$1" "$#"
+      SEED_FILE="$2"
+      shift 2
+      ;;
+    --init-dir)
+      require_arg "$1" "$#"
+      INIT_DIR="$2"
+      shift 2
+      ;;
+    --network)
+      require_arg "$1" "$#"
+      NETWORK_NAME="$2"
       shift 2
       ;;
     -f|--force)
@@ -207,6 +301,7 @@ while [[ $# -gt 0 ]]; do
       shift 1
       ;;
     -c|--check|--preflight)
+      # shellcheck disable=SC2034
       PREFLIGHT_ONLY=true
       shift 1
       ;;
@@ -221,6 +316,25 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Validate file/directory/TTL options early
+if [[ -n "${SEED_FILE}" && ! -f "${SEED_FILE}" ]]; then
+  log_error "Seed file not found: ${SEED_FILE}"
+  exit 1
+fi
+if [[ -n "${INIT_DIR}" && ! -d "${INIT_DIR}" ]]; then
+  log_error "Initialization directory not found: ${INIT_DIR}"
+  exit 1
+fi
+EXPIRES_AT=""
+if [[ -n "${TTL_DURATION}" ]]; then
+  TTL_SECONDS="$(_parse_ttl_seconds "${TTL_DURATION}" || true)"
+  if [[ -z "${TTL_SECONDS}" ]]; then
+    log_error "Invalid --ttl duration '${TTL_DURATION}'. Expected e.g. 30m, 2h, 1d, or seconds."
+    exit 1
+  fi
+  EXPIRES_AT="$(($(date +%s) + TTL_SECONDS))"
+fi
 
 # Run host environment & library pre-flight checkup
 run_preflight_check
@@ -254,6 +368,27 @@ get_volume_param() {
   fi
 }
 
+_append_init_dir_mounts() {
+  local dest_dir="${1:-/docker-entrypoint-initdb.d}"
+  if [[ -z "${INIT_DIR}" || ! -d "${INIT_DIR}" ]]; then
+    return 0
+  fi
+  local abs_dir
+  abs_dir="$(cd "${INIT_DIR}" && pwd)"
+  local f
+  for f in "${abs_dir}"/*; do
+    [[ -f "${f}" ]] || continue
+    local bname
+    bname="$(basename "${f}")"
+    if [[ "${bname}" == "setupDB.sql" && ${#INIT_MOUNT[@]} -gt 0 ]]; then
+      # User's setupDB.sql takes precedence if mounted into same target path
+      INIT_MOUNT=("-v" "${f}:${dest_dir}/${bname}:ro,Z")
+    else
+      INIT_MOUNT+=("-v" "${f}:${dest_dir}/${bname}:ro,Z")
+    fi
+  done
+}
+
 # Resource limits arguments
 RESOURCE_ARGS=()
 if [[ -n "${RESOURCE_MEMORY}" ]]; then
@@ -263,12 +398,25 @@ if [[ -n "${RESOURCE_CPUS}" ]]; then
   RESOURCE_ARGS+=("--cpus" "${RESOURCE_CPUS}")
 fi
 
+# Network arguments
+NETWORK_ARGS=()
+if [[ -n "${NETWORK_NAME}" ]]; then
+  if ! "${CONTAINER_ENGINE}" network inspect "${NETWORK_NAME}" >/dev/null 2>&1; then
+    log_info "Creating container network '${NETWORK_NAME}'..."
+    "${CONTAINER_ENGINE}" network create "${NETWORK_NAME}" >/dev/null 2>&1 || true
+  fi
+  NETWORK_ARGS=("--network" "${NETWORK_NAME}")
+fi
+
 # Standard OCI labels
 CONTAINER_LABELS=(
   "--label" "app=spindb"
   "--label" "spindb.engine=${CONTAINER_DB_TYPE}"
   "--label" "spindb.version=${CONTAINER_DB_VERSION}"
 )
+if [[ -n "${TTL_DURATION}" && -n "${EXPIRES_AT}" ]]; then
+  CONTAINER_LABELS+=("--label" "spindb.ttl=${TTL_DURATION}" "--label" "spindb.expires_at=${EXPIRES_AT}")
+fi
 
 # ------------------------------------------------------------------------------
 # Port Resolution & Dynamic Instance Naming (Option D: Port-Linked)
@@ -290,6 +438,18 @@ else
     CONTAINER_DB_PORT="${ALLOCATED_PORT}"
   else
     CONTAINER_DB_PORT="${DEFAULT_PORT}"
+  fi
+fi
+
+# Secondary / UI Port auto-mapping (if engine has one and host port is free)
+SECONDARY_PORT_ARGS=()
+SECONDARY_PORT="$(get_secondary_port_for_engine "${CONTAINER_DB_TYPE}")"
+if [[ -n "${SECONDARY_PORT}" && "${SECONDARY_PORT}" != "${CONTAINER_DB_PORT}" ]]; then
+  if ! is_port_in_use "${SECONDARY_PORT}" "${HOST_BIND}"; then
+    SECONDARY_PORT_ARGS=("-p" "${HOST_BIND}:${SECONDARY_PORT}:${SECONDARY_PORT}")
+    CONTAINER_LABELS+=("--label" "spindb.ui_port=${SECONDARY_PORT}")
+  else
+    log_warn "Secondary port ${SECONDARY_PORT} is in use; skipping UI/secondary port mapping."
   fi
 fi
 
@@ -317,7 +477,37 @@ if "${CONTAINER_ENGINE}" inspect "${CONTAINER_DB_NAME}" >/dev/null 2>&1; then
     log_info "Starting existing container '${CONTAINER_DB_NAME}'..."
     "${CONTAINER_ENGINE}" start "${CONTAINER_DB_NAME}"
     wait_for_container_health "${CONTAINER_DB_NAME}" "${CONTAINER_DB_PORT:-${DEFAULT_PORT}}" "${HOST_BIND}"
+    if [[ -n "${SEED_FILE}" ]]; then
+      seed_database_container "${CONTAINER_DB_NAME}" "${SEED_FILE}"
+    fi
     exit 0
+  fi
+fi
+
+# Optional --rebuild from local SpinDB Dockerfile
+REBUILT_IMAGE_REF=""
+if [[ "${FORCE_REBUILD}" == "true" ]]; then
+  VENDOR_DIR="$(_vendor_dir_for_engine "${CONTAINER_DB_TYPE}")"
+  if [[ -n "${VENDOR_DIR}" && -f "${PROJECT_ROOT}/Database/${VENDOR_DIR}/Dockerfile" ]]; then
+    local_build_ver="${CONTAINER_DB_VERSION}"
+    if [[ "${local_build_ver}" == "latest" ]]; then
+      case "$(normalize_engine_name "${CONTAINER_DB_TYPE}")" in
+        mssql)       local_build_ver="2022-latest" ;;
+        pgvector)    local_build_ver="pg16" ;;
+        postgis)     local_build_ver="16-3.4" ;;
+        timescaledb) local_build_ver="latest-pg16" ;;
+        redis)       local_build_ver="7-alpine" ;;
+        databricks)  local_build_ver="3.5.3" ;;
+      esac
+    fi
+    log_info "Building local SpinDB image '${FULL_IMAGE_TAG}' from Database/${VENDOR_DIR}/Dockerfile (DB_VERSION=${local_build_ver})..."
+    "${CONTAINER_ENGINE}" build "${BUILD_OPTS[@]}" \
+      --build-arg "DB_VERSION=${local_build_ver}" \
+      -t "${FULL_IMAGE_TAG}" \
+      "${PROJECT_ROOT}/Database/${VENDOR_DIR}"
+    REBUILT_IMAGE_REF="${FULL_IMAGE_TAG}"
+  else
+    log_warn "No local Dockerfile found for '${CONTAINER_DB_TYPE}'; using upstream runtime image."
   fi
 fi
 
@@ -348,22 +538,25 @@ case "${CONTAINER_DB_TYPE,,}" in
     MYSQL_USER="$(get_property 'MYSQL_USER_ID')"
     MYSQL_PASS="$(get_property 'MYSQL_USER_PASSWORD')"
     MYSQL_ROOT_PASS="$(get_property 'MYSQL_ROOT_PASSWORD')"
-    IMAGE_REF="mysql:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-mysql:${CONTAINER_DB_VERSION}}"
 
     INIT_SCRIPT="${PROJECT_ROOT}/Database/MYSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
       INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
     fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "mysql" "${DEFAULT_PORT}" "${MYSQL_USER:-userid}" "${MYSQL_ROOT_PASS:-${MYSQL_PASS:-P@55w0rd}}" "${MYSQL_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e MYSQL_DATABASE="${MYSQL_DB:-userdata}" \
       -e MYSQL_USER="${MYSQL_USER:-userid}" \
       -e MYSQL_PASSWORD="${MYSQL_PASS:-P@55w0rd}" \
@@ -381,22 +574,25 @@ case "${CONTAINER_DB_TYPE,,}" in
     MARIA_USER="$(get_property 'MARIADB_USER_ID')"
     MARIA_PASS="$(get_property 'MARIADB_USER_PASSWORD')"
     MARIA_ROOT_PASS="$(get_property 'MARIADB_ROOT_PASSWORD')"
-    IMAGE_REF="mariadb:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-mariadb:${CONTAINER_DB_VERSION}}"
 
     INIT_SCRIPT="${PROJECT_ROOT}/Database/MariaDB/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
       INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
     fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "mariadb" "${DEFAULT_PORT}" "${MARIA_USER:-userid}" "${MARIA_ROOT_PASS:-${MARIA_PASS:-P@55w0rd}}" "${MARIA_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e MARIADB_DATABASE="${MARIA_DB:-userdata}" \
       -e MARIADB_USER="${MARIA_USER:-userid}" \
       -e MARIADB_PASSWORD="${MARIA_PASS:-P@55w0rd}" \
@@ -411,8 +607,8 @@ case "${CONTAINER_DB_TYPE,,}" in
     log_info "Launching Redis / Valkey Cache on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
     REDIS_PASS="$(get_property 'REDIS_PASSWORD')"
-    IMAGE_REF="redis:${CONTAINER_DB_VERSION}"
-    if [[ "${CONTAINER_DB_VERSION}" == "latest" ]]; then
+    IMAGE_REF="${REBUILT_IMAGE_REF:-redis:${CONTAINER_DB_VERSION}}"
+    if [[ -z "${REBUILT_IMAGE_REF}" && "${CONTAINER_DB_VERSION}" == "latest" ]]; then
       IMAGE_REF="redis:7-alpine"
     fi
 
@@ -426,9 +622,11 @@ case "${CONTAINER_DB_TYPE,,}" in
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e REDIS_PASSWORD="${REDIS_PASS}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}" \
@@ -442,22 +640,25 @@ case "${CONTAINER_DB_TYPE,,}" in
     CH_DB="$(get_property 'CLICKHOUSE_DBNAME')"
     CH_USER="$(get_property 'CLICKHOUSE_USER_ID')"
     CH_PASS="$(get_property 'CLICKHOUSE_USER_PASSWORD')"
-    IMAGE_REF="clickhouse/clickhouse-server:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-clickhouse/clickhouse-server:${CONTAINER_DB_VERSION}}"
 
     INIT_SCRIPT="${PROJECT_ROOT}/Database/ClickHouse/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
       INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
     fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "clickhouse" "${DEFAULT_PORT}" "${CH_USER:-userid}" "${CH_PASS:-P@55w0rd}" "${CH_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e CLICKHOUSE_DB="${CH_DB:-userdata}" \
       -e CLICKHOUSE_USER="${CH_USER:-userid}" \
       -e CLICKHOUSE_PASSWORD="${CH_PASS:-P@55w0rd}" \
@@ -474,22 +675,25 @@ case "${CONTAINER_DB_TYPE,,}" in
     PG_DB="$(get_property 'POSTGRES_DBNAME')"
     PG_USER="$(get_property 'POSTGRES_USER_ID')"
     PG_PASS="$(get_property 'POSTGRES_USER_PASSWORD')"
-    IMAGE_REF="postgres:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-postgres:${CONTAINER_DB_VERSION}}"
 
     INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
       INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
     fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "postgres" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-pgdb}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e POSTGRES_DB="${PG_DB:-pgdb}" \
       -e POSTGRES_USER="${PG_USER:-userid}" \
       -e POSTGRES_PASSWORD="${PG_PASS:-P@55w0rd}" \
@@ -503,29 +707,123 @@ case "${CONTAINER_DB_TYPE,,}" in
     get_volume_param "/var/lib/postgresql/data"
     log_info "Launching PostgreSQL with pgvector AI Engine on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
-    PG_DB="$(get_property 'POSTGRES_DBNAME')"
-    PG_USER="$(get_property 'POSTGRES_USER_ID')"
-    PG_PASS="$(get_property 'POSTGRES_USER_PASSWORD')"
-    IMAGE_REF="pgvector/pgvector:${CONTAINER_DB_VERSION}"
-    if [[ "${CONTAINER_DB_VERSION}" == "latest" ]]; then
+    PG_DB="$(get_property 'PGVECTOR_DBNAME' 2>/dev/null || true)"
+    [[ -z "${PG_DB}" ]] && PG_DB="$(get_property 'POSTGRES_DBNAME')"
+    PG_USER="$(get_property 'PGVECTOR_USER_ID' 2>/dev/null || true)"
+    [[ -z "${PG_USER}" ]] && PG_USER="$(get_property 'POSTGRES_USER_ID')"
+    PG_PASS="$(get_property 'PGVECTOR_USER_PASSWORD' 2>/dev/null || true)"
+    [[ -z "${PG_PASS}" ]] && PG_PASS="$(get_property 'POSTGRES_USER_PASSWORD')"
+
+    IMAGE_REF="${REBUILT_IMAGE_REF:-pgvector/pgvector:${CONTAINER_DB_VERSION}}"
+    if [[ -z "${REBUILT_IMAGE_REF}" && "${CONTAINER_DB_VERSION}" == "latest" ]]; then
       IMAGE_REF="pgvector/pgvector:pg16"
     fi
 
-    INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
+    INIT_SCRIPT="${PROJECT_ROOT}/Database/pgvector/setupDB.sql"
+    [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
       INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
     fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "pgvector" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-vectordb}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e POSTGRES_DB="${PG_DB:-vectordb}" \
+      -e POSTGRES_USER="${PG_USER:-userid}" \
+      -e POSTGRES_PASSWORD="${PG_PASS:-P@55w0rd}" \
+      -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+      "${INIT_MOUNT[@]}" \
+      "${VOLUME_ARG[@]}" \
+      "${IMAGE_REF}"
+    ;;
+
+  postgis)
+    get_volume_param "/var/lib/postgresql/data"
+    log_info "Launching PostGIS Spatial Engine on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+
+    PG_DB="$(get_property 'POSTGIS_DBNAME' 2>/dev/null || true)"
+    [[ -z "${PG_DB}" ]] && PG_DB="$(get_property 'POSTGRES_DBNAME')"
+    PG_USER="$(get_property 'POSTGIS_USER_ID' 2>/dev/null || true)"
+    [[ -z "${PG_USER}" ]] && PG_USER="$(get_property 'POSTGRES_USER_ID')"
+    PG_PASS="$(get_property 'POSTGIS_USER_PASSWORD' 2>/dev/null || true)"
+    [[ -z "${PG_PASS}" ]] && PG_PASS="$(get_property 'POSTGRES_USER_PASSWORD')"
+
+    IMAGE_REF="${REBUILT_IMAGE_REF:-postgis/postgis:${CONTAINER_DB_VERSION}}"
+    if [[ -z "${REBUILT_IMAGE_REF}" && "${CONTAINER_DB_VERSION}" == "latest" ]]; then
+      IMAGE_REF="postgis/postgis:16-3.4"
+    fi
+
+    INIT_SCRIPT="${PROJECT_ROOT}/Database/PostGIS/setupDB.sql"
+    [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
+    INIT_MOUNT=()
+    if [[ -f "${INIT_SCRIPT}" ]]; then
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+    fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
+
+    apply_healthcheck "postgis" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-gisdb}"
+
+    "${CONTAINER_ENGINE}" run -d \
+      --name "${CONTAINER_DB_NAME}" \
+      "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
+      "${RESOURCE_ARGS[@]}" \
+      "${HEALTH_ARGS[@]}" \
+      -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
+      -e POSTGRES_DB="${PG_DB:-gisdb}" \
+      -e POSTGRES_USER="${PG_USER:-userid}" \
+      -e POSTGRES_PASSWORD="${PG_PASS:-P@55w0rd}" \
+      -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+      "${INIT_MOUNT[@]}" \
+      "${VOLUME_ARG[@]}" \
+      "${IMAGE_REF}"
+    ;;
+
+  timescaledb|timescale)
+    get_volume_param "/var/lib/postgresql/data"
+    log_info "Launching TimescaleDB Time-Series Engine on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+
+    PG_DB="$(get_property 'TIMESCALEDB_DBNAME' 2>/dev/null || true)"
+    [[ -z "${PG_DB}" ]] && PG_DB="$(get_property 'POSTGRES_DBNAME')"
+    PG_USER="$(get_property 'TIMESCALEDB_USER_ID' 2>/dev/null || true)"
+    [[ -z "${PG_USER}" ]] && PG_USER="$(get_property 'POSTGRES_USER_ID')"
+    PG_PASS="$(get_property 'TIMESCALEDB_USER_PASSWORD' 2>/dev/null || true)"
+    [[ -z "${PG_PASS}" ]] && PG_PASS="$(get_property 'POSTGRES_USER_PASSWORD')"
+
+    IMAGE_REF="${REBUILT_IMAGE_REF:-timescale/timescaledb:${CONTAINER_DB_VERSION}}"
+    if [[ -z "${REBUILT_IMAGE_REF}" && "${CONTAINER_DB_VERSION}" == "latest" ]]; then
+      IMAGE_REF="timescale/timescaledb:latest-pg16"
+    fi
+
+    INIT_SCRIPT="${PROJECT_ROOT}/Database/TimescaleDB/setupDB.sql"
+    [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
+    INIT_MOUNT=()
+    if [[ -f "${INIT_SCRIPT}" ]]; then
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+    fi
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
+
+    apply_healthcheck "timescaledb" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-tsdb}"
+
+    "${CONTAINER_ENGINE}" run -d \
+      --name "${CONTAINER_DB_NAME}" \
+      "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
+      "${RESOURCE_ARGS[@]}" \
+      "${HEALTH_ARGS[@]}" \
+      -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
+      -e POSTGRES_DB="${PG_DB:-tsdb}" \
       -e POSTGRES_USER="${PG_USER:-userid}" \
       -e POSTGRES_PASSWORD="${PG_PASS:-P@55w0rd}" \
       -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
@@ -542,16 +840,18 @@ case "${CONTAINER_DB_TYPE,,}" in
     if [[ "${CONTAINER_DB_VERSION}" == "latest" ]]; then
       CONTAINER_DB_VERSION="2022-latest"
     fi
-    IMAGE_REF="mcr.microsoft.com/mssql/server:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-mcr.microsoft.com/mssql/server:${CONTAINER_DB_VERSION}}"
 
     apply_healthcheck "mssql" "${DEFAULT_PORT}" "sa" "${SA_PASS:-P@55w0rd}" ""
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e ACCEPT_EULA=Y \
       -e MSSQL_SA_PASSWORD="${SA_PASS:-P@55w0rd}" \
       -e MSSQL_PID=Developer \
@@ -566,19 +866,25 @@ case "${CONTAINER_DB_TYPE,,}" in
     M_DB="$(get_property 'MONGODB_DBNAME')"
     M_USER="$(get_property 'MONGODB_USER_ID')"
     M_PASS="$(get_property 'MONGODB_USER_PASSWORD')"
-    IMAGE_REF="mongo:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-mongo:${CONTAINER_DB_VERSION}}"
+
+    INIT_MOUNT=()
+    _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
     apply_healthcheck "mongodb" "${DEFAULT_PORT}" "${M_USER:-userid}" "${M_PASS:-P@55w0rd}" "${M_DB:-mgdb}"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e MONGO_INITDB_DATABASE="${M_DB:-mgdb}" \
       -e MONGO_INITDB_ROOT_USERNAME="${M_USER:-userid}" \
       -e MONGO_INITDB_ROOT_PASSWORD="${M_PASS:-P@55w0rd}" \
+      "${INIT_MOUNT[@]}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}"
     ;;
@@ -587,16 +893,18 @@ case "${CONTAINER_DB_TYPE,,}" in
     get_volume_param "/cockroach/cockroach-data"
     log_info "Launching CockroachDB on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
-    IMAGE_REF="cockroachdb/cockroach:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-cockroachdb/cockroach:${CONTAINER_DB_VERSION}}"
 
     apply_healthcheck "cockroach" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}" \
       start-single-node --insecure --http-addr=0.0.0.0:8080 --listen-addr=0.0.0.0:26257
@@ -606,16 +914,38 @@ case "${CONTAINER_DB_TYPE,,}" in
     get_volume_param "/data"
     log_info "Launching Snowflake Local Emulator on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
-    IMAGE_REF="ghcr.io/nnnkkk7/snowflake-emulator:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-ghcr.io/nnnkkk7/snowflake-emulator:${CONTAINER_DB_VERSION}}"
 
     apply_healthcheck "snowflake" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
+      "${VOLUME_ARG[@]}" \
+      "${IMAGE_REF}"
+    ;;
+
+  duckdb)
+    get_volume_param "/data"
+    log_info "Launching DuckDB Analytical Engine on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+
+    IMAGE_REF="${REBUILT_IMAGE_REF:-ghcr.io/nnnkkk7/snowflake-emulator:${CONTAINER_DB_VERSION}}"
+
+    apply_healthcheck "duckdb" "${DEFAULT_PORT}" "" "" ""
+
+    "${CONTAINER_ENGINE}" run -d \
+      --name "${CONTAINER_DB_NAME}" \
+      "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
+      "${RESOURCE_ARGS[@]}" \
+      "${HEALTH_ARGS[@]}" \
+      -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}"
     ;;
@@ -625,16 +955,18 @@ case "${CONTAINER_DB_TYPE,,}" in
     log_info "Launching Oracle Autonomous Database Free on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
     ADMIN_PASS="$(get_property 'ORACLE_ADMIN_PASSWORD')"
-    IMAGE_REF="ghcr.io/oracle/adb-free:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-ghcr.io/oracle/adb-free:${CONTAINER_DB_VERSION}}"
 
     apply_healthcheck "oracle" "${DEFAULT_PORT}" "admin" "${ADMIN_PASS:-0raclePa55w0rd}" ""
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e WORKLOAD_TYPE=ATP \
       -e ADMIN_PASSWORD="${ADMIN_PASS:-0raclePa55w0rd}" \
       --cap-add SYS_ADMIN --device /dev/fuse \
@@ -647,16 +979,18 @@ case "${CONTAINER_DB_TYPE,,}" in
     log_info "Launching IBM DB2 on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
     DB2_PASS="$(get_property 'DB2_DB2INST1_PASSWORD')"
-    IMAGE_REF="icr.io/db2_community/db2:${CONTAINER_DB_VERSION}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-icr.io/db2_community/db2:${CONTAINER_DB_VERSION}}"
 
     apply_healthcheck "db2" "${DEFAULT_PORT}" "db2inst" "${DB2_PASS:-P@55w0rd}" "$(get_property 'DB2_DBNAME')"
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       -e DBNAME="$(get_property 'DB2_DBNAME')" \
       -e DB2INST1_PASSWORD="${DB2_PASS:-P@55w0rd}" \
       -e LICENSE=accept \
@@ -668,16 +1002,18 @@ case "${CONTAINER_DB_TYPE,,}" in
     get_volume_param "/opt/spark/data"
     log_info "Launching Databricks Local Engine (Apache Spark + Delta Lake) on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
-    IMAGE_REF="apache/spark:${CONTAINER_DB_VERSION:-3.5.3}"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-apache/spark:${CONTAINER_DB_VERSION:-3.5.3}}"
 
     apply_healthcheck "databricks" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}"
     ;;
@@ -691,3 +1027,8 @@ esac
 
 # Monitor container readiness
 wait_for_container_health "${CONTAINER_DB_NAME}" "${CONTAINER_DB_PORT}" "${HOST_BIND}"
+
+# Run optional post-launch SQL/script seed
+if [[ -n "${SEED_FILE}" ]]; then
+  seed_database_container "${CONTAINER_DB_NAME}" "${SEED_FILE}"
+fi

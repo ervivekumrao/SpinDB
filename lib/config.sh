@@ -8,13 +8,26 @@
 [[ -n "${_LIB_CONFIG_LOADED:-}" ]] && return 0
 _LIB_CONFIG_LOADED=1
 
-find_properties_file() {
+find_override_properties_file() {
   local candidates=(
     "${PROJECT_ROOT}/Database.properties.local"
     "${PROJECT_ROOT}/database.properties.local"
     "${PROJECT_ROOT}/config/Database.properties.local"
     "${PROJECT_ROOT}/config/database.properties.local"
     "${PROJECT_ROOT}/config/database.env"
+  )
+
+  for file in "${candidates[@]}"; do
+    if [[ -f "${file}" ]]; then
+      echo "${file}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_base_properties_file() {
+  local candidates=(
     "${PROJECT_ROOT}/Database.properties"
     "${PROJECT_ROOT}/database.properties"
     "${PROJECT_ROOT}/config/Database.properties"
@@ -30,15 +43,50 @@ find_properties_file() {
   return 1
 }
 
+find_properties_file() {
+  find_override_properties_file || find_base_properties_file
+}
+
+_extract_property_from_file() {
+  local key="$1"
+  local file="$2"
+  [[ -f "${file}" ]] || return 1
+  # Line-anchored key extraction, preserving "=" inside values, stripping Windows \
+  awk -F '=' -v k="${key}" '$1 == k { sub(/^[^=]*=/, ""); gsub(/\r/, ""); print; exit }' "${file}"
+}
+
 get_property() {
   local key="$1"
-  local prop_file="${PROPERTIES_FILE:-$(find_properties_file)}"
 
-  if [[ ! -f "${prop_file}" ]]; then
-    log_error "Configuration properties file not found: ${prop_file}"
-    return 1
+  # If caller explicitly pinned PROPERTIES_FILE, honor it strictly
+  if [[ -n "${PROPERTIES_FILE:-}" ]]; then
+    if [[ ! -f "${PROPERTIES_FILE}" ]]; then
+      log_error "Configuration properties file not found: ${PROPERTIES_FILE}"
+      return 1
+    fi
+    _extract_property_from_file "${key}" "${PROPERTIES_FILE}"
+    return 0
   fi
 
-  # Line-anchored key extraction, preserving "=" inside values, stripping Windows \r
-  awk -F '=' -v k="${key}" '$1 == k { sub(/^[^=]*=/, ""); gsub(/\r/, ""); print; exit }' "${prop_file}"
+  # Otherwise check local override first, falling back per-key to base Database.properties
+  local override_file=""
+  override_file="$(find_override_properties_file 2>/dev/null || true)"
+  if [[ -n "${override_file}" ]]; then
+    local val
+    val="$(_extract_property_from_file "${key}" "${override_file}")"
+    if [[ -n "${val}" ]]; then
+      printf '%s\n' "${val}"
+      return 0
+    fi
+  fi
+
+  local base_file=""
+  base_file="$(find_base_properties_file 2>/dev/null || true)"
+  if [[ -n "${base_file}" ]]; then
+    _extract_property_from_file "${key}" "${base_file}"
+    return 0
+  fi
+
+  log_error "Configuration properties file not found in ${PROJECT_ROOT}"
+  return 1
 }

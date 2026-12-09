@@ -20,7 +20,8 @@ detect_os() {
 
   if [[ "$OSTYPE" == "darwin"* ]]; then
     OS_FAMILY="macos"
-    OS_NAME="macOS $(sw_vers -productVersion 2>/dev/null || echo '')"
+    OS_VERSION="$(sw_vers -productVersion 2>/dev/null || echo '')"
+    OS_NAME="macOS ${OS_VERSION}"
   elif [[ -f /etc/os-release ]]; then
     # shellcheck disable=SC1091
     source /etc/os-release
@@ -120,20 +121,23 @@ run_preflight_check() {
   local docker_version=""
 
   log_header "HOST ENVIRONMENT & PRE-FLIGHT SYSTEM CHECKUP"
-  printf "  ${CLR_BOLD}Operating System:${CLR_RESET} %s" "${OS_NAME}"
+  printf "  %bOperating System:%b %s" "${CLR_BOLD}" "${CLR_RESET}" "${OS_NAME}"
+  if [[ -n "${OS_VERSION}" && "${OS_NAME}" != *"${OS_VERSION}"* ]]; then
+    printf " (%s)" "${OS_VERSION}"
+  fi
   if [[ "${IS_WSL}" == "true" ]]; then
     printf " [WSL2 Environment]"
   fi
   printf "\n"
-  printf "  ${CLR_BOLD}OS Family / Arch:${CLR_RESET} %s (%s)\n" "${OS_FAMILY}" "$(uname -m)"
-  printf "  ${CLR_BOLD}Kernel Release:${CLR_RESET}   %s\n" "$(uname -r)"
+  printf "  %bOS Family / Arch:%b %s (%s)\n" "${CLR_BOLD}" "${CLR_RESET}" "${OS_FAMILY}" "$(uname -m)"
+  printf "  %bKernel Release:%b   %s\n" "${CLR_BOLD}" "${CLR_RESET}" "$(uname -r)"
 
   # Check Shell version
   local bash_version="${BASH_VERSION:-unknown}"
   if [[ "${BASH_VERSINFO[0]:-0}" -ge 4 ]]; then
-    printf "  ${CLR_BOLD}Shell Version:${CLR_RESET}    GNU Bash %s ${CLR_GREEN}[PASS]${CLR_RESET}\n" "${bash_version}"
+    printf "  %bShell Version:%b    GNU Bash %s %b[PASS]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${bash_version}" "${CLR_GREEN}" "${CLR_RESET}"
   else
-    printf "  ${CLR_BOLD}Shell Version:${CLR_RESET}    GNU Bash %s ${CLR_RED}[FAIL - Bash >= 4.0 required]${CLR_RESET}\n" "${bash_version}"
+    printf "  %bShell Version:%b    GNU Bash %s %b[FAIL - Bash >= 4.0 required]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${bash_version}" "${CLR_RED}" "${CLR_RESET}"
     missing_tools+=("bash")
   fi
 
@@ -149,9 +153,9 @@ run_preflight_check() {
   done
 
   if [[ ${#tool_failures[@]} -eq 0 ]]; then
-    printf "  ${CLR_BOLD}Core Utilities:${CLR_RESET}   awk, sed, grep, cut, tr, mktemp, curl ${CLR_GREEN}[ALL AVAILABLE]${CLR_RESET}\n"
+    printf "  %bCore Utilities:%b   awk, sed, grep, cut, tr, mktemp, curl %b[ALL AVAILABLE]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${CLR_GREEN}" "${CLR_RESET}"
   else
-    printf "  ${CLR_BOLD}Core Utilities:${CLR_RESET}   ${CLR_RED}[MISSING: %s]${CLR_RESET}\n" "${tool_failures[*]}"
+    printf "  %bCore Utilities:%b   %b[MISSING: %s]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${CLR_RED}" "${tool_failures[*]}" "${CLR_RESET}"
   fi
 
   # Container Engines Checkup
@@ -175,16 +179,16 @@ run_preflight_check() {
   fi
 
   printf -- "-------------------------------------------------------------------------------\n"
-  printf "  ${CLR_BOLD}Container Engines:${CLR_RESET}\n"
+  printf "  %bContainer Engines:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
 
   if [[ "${podman_present}" == "true" ]]; then
     if [[ "${podman_operational}" == "true" ]]; then
-      printf "    * Podman (Primary):  ${CLR_GREEN}%s [ACTIVE]${CLR_RESET}\n" "${podman_version}"
+      printf "    * Podman (Primary):  %b%s [ACTIVE]%b\n" "${CLR_GREEN}" "${podman_version}" "${CLR_RESET}"
     else
-      printf "    * Podman (Primary):  ${CLR_YELLOW}%s [NON-OPERATIONAL: Rootless subuid/subgid or socket unavailable]${CLR_RESET}\n" "${podman_version}"
+      printf "    * Podman (Primary):  %b%s [NON-OPERATIONAL: Rootless subuid/subgid or socket unavailable]%b\n" "${CLR_YELLOW}" "${podman_version}" "${CLR_RESET}"
     fi
   else
-    printf "    * Podman (Primary):  ${CLR_YELLOW}NOT INSTALLED (Recommended for rootless execution)${CLR_RESET}\n"
+    printf "    * Podman (Primary):  %bNOT INSTALLED (Recommended for rootless execution)%b\n" "${CLR_YELLOW}" "${CLR_RESET}"
   fi
 
   if [[ "${docker_present}" == "true" ]]; then
@@ -193,22 +197,22 @@ run_preflight_check() {
       if [[ "${podman_operational}" != "true" ]]; then
         docker_state="[ACTIVE AS PRIMARY/FALLBACK]"
       fi
-      printf "    * Docker (Engine):   ${CLR_GREEN}%s %s${CLR_RESET}\n" "${docker_version}" "${docker_state}"
+      printf "    * Docker (Engine):   %b%s %s%b\n" "${CLR_GREEN}" "${docker_version}" "${docker_state}" "${CLR_RESET}"
     else
-      printf "    * Docker (Engine):   ${CLR_YELLOW}%s [INSTALLED BUT DAEMON NOT RESPONDING]${CLR_RESET}\n" "${docker_version}"
+      printf "    * Docker (Engine):   %b%s [INSTALLED BUT DAEMON NOT RESPONDING]%b\n" "${CLR_YELLOW}" "${docker_version}" "${CLR_RESET}"
     fi
   else
-    printf "    * Docker (Fallback): ${CLR_YELLOW}NOT INSTALLED${CLR_RESET}\n"
+    printf "    * Docker (Fallback): %bNOT INSTALLED%b\n" "${CLR_YELLOW}" "${CLR_RESET}"
   fi
 
-  printf "${CLR_BOLD}${CLR_CYAN}===============================================================================${CLR_RESET}\n"
+  printf "%b===============================================================================%b\n" "${CLR_BOLD}${CLR_CYAN}" "${CLR_RESET}"
 
   # Report missing core tools
-  if [[ ${#tool_failures[@]} -gt 0 ]]; then
+  if [[ ${#missing_tools[@]} -gt 0 ]]; then
     log_error "Required system utilities are missing on your host!"
     printf "Please install them by executing:\n\n"
-    for tool in "${tool_failures[@]}"; do
-      printf "  ${CLR_BOLD}%s${CLR_RESET}\n" "$(get_install_command "${tool}")"
+    for tool in "${missing_tools[@]}"; do
+      printf "  %b%s%b\n" "${CLR_BOLD}" "$(get_install_command "${tool}")" "${CLR_RESET}"
     done
     printf "\n"
     exit 1
@@ -219,7 +223,7 @@ run_preflight_check() {
     if ! command -v "${CONTAINER_ENGINE}" >/dev/null 2>&1; then
       log_error "Explicitly requested engine '${CONTAINER_ENGINE}' is not installed!"
       printf "Run this command to install it for your %s system:\n\n" "${OS_NAME}"
-      printf "  ${CLR_BOLD}${CLR_GREEN}%s${CLR_RESET}\n\n" "$(get_install_command "${CONTAINER_ENGINE}")"
+      printf "  %b%s%b\n\n" "${CLR_BOLD}${CLR_GREEN}" "$(get_install_command "${CONTAINER_ENGINE}")" "${CLR_RESET}"
       exit 1
     elif ! "${CONTAINER_ENGINE}" info >/dev/null 2>&1; then
       log_error "Engine '${CONTAINER_ENGINE}' is installed on PATH but its runtime daemon or namespace is not operational!"
@@ -231,30 +235,30 @@ run_preflight_check() {
     CONTAINER_ENGINE="docker"
     if [[ "${podman_present}" == "true" ]]; then
       printf "\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}| [NOTICE] Podman is installed but its rootless namespace/socket is inactive. |${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}| Automatically utilizing operational Docker runtime.                         |${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
+      printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b| [NOTICE] Podman is installed but its rootless namespace/socket is inactive. |%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b| Automatically utilizing operational Docker runtime.                         |%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
     else
       printf "\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}| [WARNING] Podman is not installed on this system.                           |${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}| Falling back to Docker engine.                                              |${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}| For enhanced security (rootless, daemonless), migrating to Podman is advised.|${CLR_RESET}\n"
-      printf "${CLR_BOLD}${CLR_YELLOW}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
+      printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b| [WARNING] Podman is not installed on this system.                           |%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b| Falling back to Docker engine.                                              |%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b| For enhanced security (rootless, daemonless), migrating to Podman is advised.|%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
+      printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_YELLOW}" "${CLR_RESET}"
       printf "To install Podman on your %s host, simply run:\n\n" "${OS_NAME}"
-      printf "  ${CLR_BOLD}${CLR_GREEN}%s${CLR_RESET}\n\n" "$(get_install_command 'podman')"
+      printf "  %b%s%b\n\n" "${CLR_BOLD}${CLR_GREEN}" "$(get_install_command 'podman')" "${CLR_RESET}"
     fi
   else
     printf "\n"
-    printf "${CLR_BOLD}${CLR_RED}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
-    printf "${CLR_BOLD}${CLR_RED}| [ERROR] No operational container engine found on your host!                 |${CLR_RESET}\n"
-    printf "${CLR_BOLD}${CLR_RED}| Neither Podman nor Docker is running or accessible without root.            |${CLR_RESET}\n"
-    printf "${CLR_BOLD}${CLR_RED}+-----------------------------------------------------------------------------+${CLR_RESET}\n"
+    printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_RED}" "${CLR_RESET}"
+    printf "%b| [ERROR] No operational container engine found on your host!                 |%b\n" "${CLR_BOLD}${CLR_RED}" "${CLR_RESET}"
+    printf "%b| Neither Podman nor Docker is running or accessible without root.            |%b\n" "${CLR_BOLD}${CLR_RED}" "${CLR_RESET}"
+    printf "%b+-----------------------------------------------------------------------------+%b\n" "${CLR_BOLD}${CLR_RED}" "${CLR_RESET}"
     printf "Please ensure Docker service is started or install Podman on %s:\n\n" "${OS_NAME}"
-    printf "  ${CLR_BOLD}${CLR_GREEN}%s${CLR_RESET}\n\n" "$(get_install_command 'podman')"
+    printf "  %b%s%b\n\n" "${CLR_BOLD}${CLR_GREEN}" "$(get_install_command 'podman')" "${CLR_RESET}"
     printf "Alternative: Install/start Docker:\n"
-    printf "  ${CLR_BOLD}%s${CLR_RESET}\n\n" "$(get_install_command 'docker')"
+    printf "  %b%s%b\n\n" "${CLR_BOLD}" "$(get_install_command 'docker')" "${CLR_RESET}"
     exit 1
   fi
 

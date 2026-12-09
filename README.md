@@ -55,6 +55,8 @@ To run the pre-flight check without launching a database:
 | `mariadb`     | MariaDB Server                                         | `3306`          | `/var/lib/mysql`            |
 | `postgres`    | PostgreSQL                                             | `5432`          | `/var/lib/postgresql/data`  |
 | `pgvector`    | PostgreSQL with pgvector AI Vector Embeddings           | `5432`          | `/var/lib/postgresql/data`  |
+| `postgis`     | PostgreSQL with PostGIS Spatial / GIS Extensions        | `5432`          | `/var/lib/postgresql/data`  |
+| `timescaledb` | TimescaleDB Time-Series PostgreSQL Engine               | `5432`          | `/var/lib/postgresql/data`  |
 | `mssql`       | Microsoft SQL Server (2022)                            | `1433`          | `/var/opt/mssql`            |
 | `oracle`      | Oracle Autonomous Database Free                        | `1521`          | `/opt/oracle/oradata`       |
 | `db2`         | IBM DB2 Community Edition                              | `50000`         | `/database`                 |
@@ -63,6 +65,7 @@ To run the pre-flight check without launching a database:
 | `clickhouse`  | ClickHouse Columnar Analytics (OLAP)                   | `8123` / `9000` | `/var/lib/clickhouse`       |
 | `cockroach`   | CockroachDB Distributed SQL (Web UI: 8080)             | `26257`         | `/cockroach/cockroach-data` |
 | `snowflake`   | Snowflake Local Emulator (DuckDB-backed)               | `8080`          | `/data`                     |
+| `duckdb`      | DuckDB Analytical SQL Engine & Endpoint                | `8080`          | `/data`                     |
 | `databricks`  | Databricks Local Engine (Spark + Delta Lake, UI: 4040) | `10000`         | `/opt/spark/data`           |
 
 ---
@@ -88,6 +91,10 @@ To run the pre-flight check without launching a database:
 | `-f`   | `--force`                 | Force recreate container if name already exists          | False                                 |
 |        | `--rebuild`               | Force image build instead of fast runtime launch         | False                                 |
 |        | `--no-healthcheck`        | Disable container OCI healthcheck probes                 | False                                 |
+|        | `--ttl`                   | Auto-expiration lifetime (e.g. `30m`, `2h`, `1d`)        | None                                  |
+|        | `--seed`                  | Execute `.sql` seed file once container becomes healthy  | None                                  |
+|        | `--init-dir`              | Mount local directory of init `.sql`/`.sh` scripts       | None                                  |
+|        | `--network`               | Attach container to a user-defined bridge network        | Default runtime network               |
 | `-e`   | `--engine`                | Force container runtime (`podman` or `docker`)           | Auto-detected                         |
 | `-c`   | `--check`, `--preflight`  | Run environment checkup only                             | -                                     |
 | `-h`   | `--help`                  | Display usage instructions                               | -                                     |
@@ -120,8 +127,22 @@ Control database containers without remembering engine-specific syntax:
 # Launch Web Studio pre-selecting a specific container
 ./bin/spinctl ui <name>
 
-# Export connection strings & environment variables (.env format)
-./bin/spinctl env <name>
+# Export connection strings & environment variables (.env, json, or jdbc format)
+./bin/spinctl env <name> [--format env|json|jdbc]
+
+# Snapshot & restore container state
+./bin/spinctl snapshot create <container> <snap-name>
+./bin/spinctl snapshot list
+./bin/spinctl snapshot restore <container> <snap-name>
+./bin/spinctl snapshot rm <snap-name>
+
+# Multi-database orchestration via spindb.yaml
+./bin/spinctl up [-f examples/spindb.yaml]
+./bin/spinctl down [-f examples/spindb.yaml]
+
+# Seed SQL file into running database or prune TTL-expired containers
+./bin/spinctl seed <name> <file.sql>
+./bin/spinctl prune --expired
 
 # Stop container (or pass --all to stop all)
 ./bin/spinctl stop [name|--all]
@@ -135,10 +156,10 @@ Control database containers without remembering engine-specific syntax:
 ## Database Version Discovery & Multi-Variant Provisioning
 
 ### 1. Discovering Available Database Image Versions
-SpinDB provides a unified version catalog across all 13 supported engines. It combines **locally downloaded container images**, a **curated offline-first catalog** of verified LTS and stable releases, and **TTL-governed registry discovery**:
+SpinDB provides a unified version catalog across all 16 supported engines. It combines **locally downloaded container images**, a **curated offline-first catalog** of verified LTS and stable releases, and **TTL-governed registry discovery**:
 
 ```bash
-# List all 13 supported database engines and their recommended versions:
+# List all 16 supported database engines and their recommended versions:
 ./bin/spinctl versions
 
 # Inspect complete version catalog & sub-versions for PostgreSQL:
@@ -197,11 +218,10 @@ make studio
 
 The studio opens in your browser at `http://localhost:8080` and provides:
 - 🔍 **Auto-Detection of All Running Databases:** Discovers and displays all active SpinDB containers (PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, CockroachDB, Mongo, Redis, etc.) with real-time health and port allocations.
-- ⚡ **Interactive SQL Query Runner:** Execute SQL queries with `Ctrl+Enter`, view tabular results with column headers, row counts, execution timings, and CSV export.
-- 📊 **Database & Schema Explorer:** Live table and schema inspector. Clicking any table auto-populates `SELECT * FROM ... LIMIT 50;` into the query editor.
-- 📋 **Live Connection Parameters:** Instant visibility of Host, Port, Database name, User, Password (with reveal toggle), and container status.
-- ✏️ **Interactive & Editable JDBC URL Bar:** Pre-populates the exact driver URL format, lets users customize parameters (e.g. `?sslmode=disable`, `allowPublicKeyRetrieval=true`), and copy to clipboard in one click.
-- 📦 **Official JDBC Driver Center:** One-click downloads for official JDBC `.jar` drivers directly from Maven Central or direct vendor portals across all 13 supported engines.
+- ⚡ **Interactive SQL Query Runner:** Execute SQL queries (`Ctrl+Enter`), inspect execution plans (`⚡ Explain`), save reusable query bookmarks, import CSV/JSON rows, view tabular results with column headers, timings, and CSV export.
+- 📊 **Database & Schema Explorer:** Live table and schema inspector with table DDL reconstruction and synthetic mock data seeding. Clicking any table auto-populates `SELECT * FROM ... LIMIT 50;` into the query editor.
+- 📈 **Live Telemetry, Container Logs & Themes:** Real-time CPU/memory stats badges, live container log viewer modal, and Dark/Light theme toggle.
+- 📦 **Official JDBC Driver Center:** One-click downloads for official JDBC `.jar` drivers directly from Maven Central or direct vendor portals across all supported engines.
 
 ---
 
@@ -225,7 +245,7 @@ For advanced architecture, developer guides, security policies, and testing manu
 
 - 📘 **[Architecture & Blueprint](docs/ARCHITECTURE.md)** — Modular subsystems, container lifecycles, and storage design.
 - 🗄️ **[Database Engine Reference](docs/DATABASE_GUIDE.md)** — Connection strings (JDBC, Python, Node.js), client CLI
-  commands, and schemas for all 12 engines.
+  commands, and schemas for all 16 engines.
 - 🛡️ **[Security & Hardening Policy](docs/SECURITY.md)** — Rootless containers, privilege mitigation, and credential
   governance.
 - 🧪 **[In-Depth Testing Manual](docs/TESTING.md)** — Test harness, unit tests, static linting, and CI/CD integration.
