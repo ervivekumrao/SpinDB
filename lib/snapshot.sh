@@ -36,6 +36,15 @@ _sanitize_snapshot_name() {
   echo "${raw//[^a-zA-Z0-9._-]/_}"
 }
 
+_snapshot_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${file}" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${file}" | awk '{print $1}'
+  fi
+}
+
 _snapshot_container_env() {
   local container="$1"
   local pattern="$2"
@@ -71,8 +80,10 @@ snapshot_create() {
   local sdir
   sdir="$(get_snapshot_dir)"
   local payload_file="${sdir}/${snap_name}.dat"
+  local payload_tmp="${payload_file}.tmp"
   local meta_file="${sdir}/${snap_name}.meta"
   local format="sql"
+  rm -f "${payload_tmp}"
 
   log_info "Creating snapshot '${snap_name}' for '${container}' (${engine})..."
 
@@ -82,7 +93,7 @@ snapshot_create() {
       user="$(_snapshot_container_env "${container}" "POSTGRES_USER" "userid")"
       pass="$(_snapshot_container_env "${container}" "POSTGRES_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "POSTGRES_DB" "pgdb")"
-      "${CONTAINER_ENGINE}" exec -e PGPASSWORD="${pass}" "${container}" pg_dump -U "${user}" -d "${db}" --clean --if-exists > "${payload_file}"
+      "${CONTAINER_ENGINE}" exec -e PGPASSWORD="${pass}" "${container}" pg_dump -U "${user}" -d "${db}" --clean --if-exists > "${payload_tmp}"
       format="sql"
       ;;
     mysql|mariadb)
@@ -94,7 +105,7 @@ snapshot_create() {
       if [[ "${engine}" == "mariadb" ]]; then
         dump_bin="mariadb-dump"
       fi
-      "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v ${dump_bin} >/dev/null 2>&1 && ${dump_bin} -u root \"${db}\" || mysqldump -u \"${user}\" \"${db}\"" > "${payload_file}"
+      "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v ${dump_bin} >/dev/null 2>&1 && ${dump_bin} -u root \"${db}\" || mysqldump -u \"${user}\" \"${db}\"" > "${payload_tmp}"
       format="sql"
       ;;
     redis)
@@ -105,7 +116,7 @@ snapshot_create() {
       else
         "${CONTAINER_ENGINE}" exec "${container}" redis-cli SAVE >/dev/null
       fi
-      "${CONTAINER_ENGINE}" cp "${container}:/data/dump.rdb" "${payload_file}"
+      "${CONTAINER_ENGINE}" cp "${container}:/data/dump.rdb" "${payload_tmp}"
       format="rdb"
       ;;
     mongodb)
@@ -113,29 +124,41 @@ snapshot_create() {
       user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
       pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "MONGO_INITDB_DATABASE" "mgdb")"
-      "${CONTAINER_ENGINE}" exec "${container}" mongodump -u "${user}" -p "${pass}" --authenticationDatabase admin -d "${db}" --archive > "${payload_file}"
+      "${CONTAINER_ENGINE}" exec "${container}" mongodump -u "${user}" -p "${pass}" --authenticationDatabase admin -d "${db}" --archive > "${payload_tmp}"
       format="mongo-archive"
       ;;
     cockroach)
       local db
       db="$(_snapshot_container_env "${container}" "COCKROACH_DATABASE" "userdata")"
-      "${CONTAINER_ENGINE}" exec "${container}" /cockroach/cockroach dump "${db}" --insecure > "${payload_file}"
+      "${CONTAINER_ENGINE}" exec "${container}" /cockroach/cockroach dump "${db}" --insecure > "${payload_tmp}"
       format="sql"
       ;;
     *)
       log_error "Snapshot creation is not supported for engine '${engine}'."
-      rm -f "${payload_file}"
+      rm -f "${payload_tmp}"
       return 1
       ;;
   esac
 
+  if [[ ! -s "${payload_tmp}" ]]; then
+    log_error "Snapshot '${snap_name}' produced an empty payload."
+    rm -f "${payload_tmp}"
+    return 1
+  fi
+  mv -f "${payload_tmp}" "${payload_file}"
+  local checksum
+  checksum="$(_snapshot_sha256 "${payload_file}")"
+
+  local meta_tmp="${meta_file}.tmp"
   {
     echo "SNAPSHOT_NAME=${snap_name}"
     echo "CONTAINER=${container}"
     echo "ENGINE=${engine}"
     echo "FORMAT=${format}"
+    echo "CHECKSUM_SHA256=${checksum}"
     echo "CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  } > "${meta_file}"
+  } > "${meta_tmp}"
+  mv -f "${meta_tmp}" "${meta_file}"
 
   log_success "Snapshot '${snap_name}' saved (${payload_file})."
 }
@@ -158,6 +181,17 @@ snapshot_restore() {
   if [[ ! -f "${payload_file}" || ! -f "${meta_file}" ]]; then
     log_error "Snapshot '${snap_name}' not found in ${sdir}."
     return 1
+  fi
+
+  local expected_checksum
+  expected_checksum="$(awk -F '=' '$1=="CHECKSUM_SHA256"{print $2; exit}' "${meta_file}")"
+  if [[ -n "${expected_checksum}" ]]; then
+    local actual_checksum
+    actual_checksum="$(_snapshot_sha256 "${payload_file}")"
+    if [[ "${actual_checksum}" != "${expected_checksum}" ]]; then
+      log_error "Checksum verification failed for snapshot '${snap_name}'."
+      return 1
+    fi
   fi
 
   if ! "${CONTAINER_ENGINE}" inspect "${container}" >/dev/null 2>&1; then

@@ -58,6 +58,12 @@ _extract_property_from_file() {
 get_property() {
   local key="$1"
 
+  # Environment variables are the highest-precedence, CI-friendly override.
+  if [[ -n "${!key+x}" ]]; then
+    printf '%s\n' "${!key}"
+    return 0
+  fi
+
   # If caller explicitly pinned PROPERTIES_FILE, honor it strictly
   if [[ -n "${PROPERTIES_FILE:-}" ]]; then
     if [[ ! -f "${PROPERTIES_FILE}" ]]; then

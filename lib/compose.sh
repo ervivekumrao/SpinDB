@@ -160,10 +160,21 @@ compose_up() {
 
   local stack_dir
   stack_dir="$(cd "$(dirname "${stack_file}")" && pwd)"
+  local stack_project
+  stack_project="$(basename "${stack_file}")"
+  stack_project="${stack_project%.*}"
 
   for line in "${svc_lines[@]}"; do
     IFS='|' read -r s_name s_engine s_ver s_port s_mem s_cpus s_vol s_ttl s_seed s_bind <<< "${line}"
-    local args=("-e" "${CONTAINER_ENGINE}" "-t" "${s_engine}" "-n" "${s_name}" "--network" "${stack_net}")
+    if [[ -z "${s_name}" || -z "${s_engine}" ]]; then
+      log_error "Invalid service entry in '${stack_file}'. Both name and engine are required."
+      return 1
+    fi
+    if [[ -n "${s_port}" && ! "${s_port}" =~ ^[0-9]+$ ]]; then
+      log_error "Invalid port '${s_port}' for service '${s_name}'."
+      return 1
+    fi
+    local args=("-e" "${CONTAINER_ENGINE}" "-t" "${s_engine}" "-n" "${s_name}" "--network" "${stack_net}" "--project" "${stack_project}")
     [[ -n "${s_ver}" && "${s_ver}" != "latest" ]] && args+=("-v" "${s_ver}")
     [[ -n "${s_port}" ]] && args+=("-p" "${s_port}")
     [[ -n "${s_mem}" ]] && args+=("-m" "${s_mem}")

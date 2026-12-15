@@ -65,10 +65,20 @@ test_local_file_override_precedence() {
   assert_equals "3309" "${val}" "Database.properties.local did not override base Database.properties"
 }
 
+test_environment_override_precedence() {
+  MYSQL_PORT=3310
+  export MYSQL_PORT
+  local val
+  val="$(get_property 'MYSQL_PORT')"
+  unset MYSQL_PORT
+  assert_equals "3310" "${val}" "Environment variable did not override properties"
+}
+
 run_test "Read standard property" test_read_standard_key
 run_test "Verify no substring collision in key lookups" test_substring_collision
 run_test "Read complex password containing '=' and symbols" test_complex_passwords_with_equals
 run_test "Handle non-existent key gracefully" test_missing_key
 run_test "Database.properties.local override precedence" test_local_file_override_precedence
+run_test "Environment variables override property files" test_environment_override_precedence
 
 test_suite_end

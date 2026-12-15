@@ -15,6 +15,7 @@ source "${PROJECT_ROOT}/lib/logger.sh"
 source "${PROJECT_ROOT}/lib/config.sh"
 source "${PROJECT_ROOT}/lib/engine.sh"
 source "${PROJECT_ROOT}/lib/health.sh"
+source "${PROJECT_ROOT}/lib/catalog.sh"
 source "${PROJECT_ROOT}/lib/port.sh"
 source "${PROJECT_ROOT}/lib/versions.sh"
 source "${PROJECT_ROOT}/lib/lifecycle.sh"
@@ -40,6 +41,7 @@ TTL_DURATION=""
 SEED_FILE=""
 INIT_DIR=""
 NETWORK_NAME=""
+CONTAINER_PROJECT=""
 FORCE_RECREATE=false
 FORCE_REBUILD=false
 # shellcheck disable=SC2034
@@ -138,6 +140,7 @@ ${CLR_BOLD}OPTIONS:${CLR_RESET}
   --seed <sql-file>                Execute a seed SQL/script file once container is healthy
   --init-dir <dir>                 Mount custom initialization scripts into entrypoint init dir
   --network <name>                 Attach container to a named container network (auto-created)
+  --project <name>                 Associate container with a named SpinDB project/stack
   -f, --force                      Force recreate container if name already exists
   --rebuild                        Build local SpinDB Dockerfile image instead of fast pull
   --versions, --list-versions      List available database image versions & variants
@@ -284,6 +287,11 @@ while [[ $# -gt 0 ]]; do
       NETWORK_NAME="$2"
       shift 2
       ;;
+    --project)
+      require_arg "$1" "$#"
+      CONTAINER_PROJECT="$2"
+      shift 2
+      ;;
     -f|--force)
       FORCE_RECREATE=true
       shift 1
@@ -414,6 +422,9 @@ CONTAINER_LABELS=(
   "--label" "spindb.engine=${CONTAINER_DB_TYPE}"
   "--label" "spindb.version=${CONTAINER_DB_VERSION}"
 )
+if [[ -n "${CONTAINER_PROJECT}" ]]; then
+  CONTAINER_LABELS+=("--label" "spindb.project=${CONTAINER_PROJECT}")
+fi
 if [[ -n "${TTL_DURATION}" && -n "${EXPIRES_AT}" ]]; then
   CONTAINER_LABELS+=("--label" "spindb.ttl=${TTL_DURATION}" "--label" "spindb.expires_at=${EXPIRES_AT}")
 fi
@@ -421,6 +432,32 @@ fi
 # ------------------------------------------------------------------------------
 # Port Resolution & Dynamic Instance Naming (Option D: Port-Linked)
 # ------------------------------------------------------------------------------
+SPINDB_LAUNCH_LOCK_DIR="${TMPDIR:-/tmp}/spindb-launch.lock"
+acquire_launch_lock() {
+  if mkdir "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null; then
+    echo "$$" > "${SPINDB_LAUNCH_LOCK_DIR}/pid"
+    return 0
+  fi
+  local locked_pid=""
+  if [[ -f "${SPINDB_LAUNCH_LOCK_DIR}/pid" ]]; then
+    locked_pid="$(cat "${SPINDB_LAUNCH_LOCK_DIR}/pid" 2>/dev/null || true)"
+  fi
+  if [[ "${locked_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${locked_pid}" 2>/dev/null; then
+    rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+    if mkdir "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null; then
+      echo "$$" > "${SPINDB_LAUNCH_LOCK_DIR}/pid"
+      return 0
+    fi
+  fi
+  log_error "Another SpinDB launch is in progress (lock: ${SPINDB_LAUNCH_LOCK_DIR})."
+  return 1
+}
+release_launch_lock() {
+  rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+}
+trap 'release_launch_lock' EXIT
+acquire_launch_lock
+
 DEFAULT_PORT="$(get_default_port_for_engine "${CONTAINER_DB_TYPE}")"
 
 if [[ "${EXPLICIT_PORT}" == "true" ]]; then

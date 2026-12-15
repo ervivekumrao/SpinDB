@@ -10,6 +10,9 @@ _LIB_PORT_LOADED=1
 
 normalize_engine_name() {
   local engine="${1,,}"
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+    engine="$(normalize_catalog_engine "${engine}")"
+  fi
   case "${engine}" in
     mysql) echo "mysql" ;;
     mariadb) echo "mariadb" ;;
@@ -33,6 +36,15 @@ normalize_engine_name() {
 
 get_default_port_for_engine() {
   local engine="${1,,}"
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+    engine="$(normalize_catalog_engine "${engine}")"
+    local catalog_port
+    catalog_port="$(get_catalog_engine_field "${engine}" "defaultPort")"
+    if [[ "${catalog_port}" =~ ^[0-9]+$ ]]; then
+      echo "${catalog_port}"
+      return 0
+    fi
+  fi
   case "${engine}" in
     mysql|mariadb) echo 3306 ;;
     postgres|postgresql|pgvector|postgis|timescaledb|timescale) echo 5432 ;;
@@ -52,6 +64,15 @@ get_default_port_for_engine() {
 
 get_secondary_port_for_engine() {
   local engine="${1,,}"
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+    engine="$(normalize_catalog_engine "${engine}")"
+    local catalog_port
+    catalog_port="$(get_catalog_engine_field "${engine}" "secondaryPort")"
+    if [[ "${catalog_port}" =~ ^[0-9]+$ ]]; then
+      echo "${catalog_port}"
+      return 0
+    fi
+  fi
   case "${engine}" in
     clickhouse) echo 9000 ;;
     cockroach|cockroachdb) echo 8080 ;;

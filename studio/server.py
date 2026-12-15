@@ -32,6 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 PROPERTIES_FILE = PROJECT_ROOT / "Database.properties"
 LOCAL_PROPERTIES_FILE = PROJECT_ROOT / "Database.properties.local"
+ENGINE_CATALOG_FILE = PROJECT_ROOT / "config" / "engine-catalog.json"
 LIB_DIR = PROJECT_ROOT / "lib"
 DRIVERS_DIR = PROJECT_ROOT / "drivers"
 USER_CACHE_DRIVERS_DIR = Path.home() / ".cache" / "spindb" / "drivers"
@@ -314,7 +315,19 @@ def load_properties():
                     if "=" in line:
                         k, v = line.split("=", 1)
                         props[k.strip()] = v.strip()
+    for key, value in os.environ.items():
+        props[key] = value
     return props
+
+
+def load_engine_catalog():
+    """Loads canonical engine metadata shared with the CLI."""
+    try:
+        with open(ENGINE_CATALOG_FILE, "r", encoding="utf-8") as handle:
+            catalog = json.load(handle)
+        return catalog.get("engines", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
 
 
 def resolve_container_engine(forced=None):
@@ -342,6 +355,7 @@ def get_running_containers(engine=None):
     containers = []
     seen_ids = set()
     props = load_properties()
+    engine_catalog = load_engine_catalog()
 
     runtimes = [engine] if engine in ("docker", "podman") else ["docker", "podman"]
 
@@ -394,6 +408,12 @@ def get_running_containers(engine=None):
                     engine_type = "redis"
                 elif engine_type in ("timescale",):
                     engine_type = "timescaledb"
+                else:
+                    for canonical, metadata in engine_catalog.items():
+                        aliases = metadata.get("aliases", [])
+                        if engine_type == canonical or engine_type in aliases:
+                            engine_type = canonical
+                            break
 
                 # Parse host port
                 host_port = ""
@@ -413,7 +433,8 @@ def get_running_containers(engine=None):
 
                 default_catalog = DRIVER_CATALOG.get(engine_type, DRIVER_CATALOG["postgres"])
                 if not host_port:
-                    host_port = str(default_catalog.get("defaultPort", 5432))
+                    catalog_entry = engine_catalog.get(engine_type, {})
+                    host_port = str(catalog_entry.get("defaultPort", default_catalog.get("defaultPort", 5432)))
 
                 # Database name & credentials
                 prefix = engine_type.upper()

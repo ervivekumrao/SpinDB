@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "engines": {
+    "mysql": {
+      "aliases": ["mysql"],
+      "displayName": "MySQL",
+      "defaultPort": 3306,
+      "dataPath": "/var/lib/mysql",
+      "baseImage": "docker.io/library/mysql",
+      "defaultVersion": "latest",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "MYSQL"
+    },
+    "mariadb": {
+      "aliases": ["mariadb"],
+      "displayName": "MariaDB",
+      "defaultPort": 3306,
+      "dataPath": "/var/lib/mysql",
+      "baseImage": "docker.io/library/mariadb",
+      "defaultVersion": "latest",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "MARIADB"
+    },
+    "postgres": {
+      "aliases": ["postgres", "postgresql"],
+      "displayName": "PostgreSQL",
+      "defaultPort": 5432,
+      "dataPath": "/var/lib/postgresql/data",
+      "baseImage": "docker.io/library/postgres",
+      "defaultVersion": "latest",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "POSTGRES"
+    },
+    "pgvector": {
+      "aliases": ["pgvector"],
+      "displayName": "PostgreSQL with pgvector",
+      "defaultPort": 5432,
+      "dataPath": "/var/lib/postgresql/data",
+      "baseImage": "docker.io/pgvector/pgvector",
+      "defaultVersion": "pg16",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "POSTGRES"
+    },
+    "postgis": {
+      "aliases": ["postgis"],
+      "displayName": "PostGIS",
+      "defaultPort": 5432,
+      "dataPath": "/var/lib/postgresql/data",
+      "baseImage": "docker.io/postgis/postgis",
+      "defaultVersion": "16-3.4",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "POSTGRES"
+    },
+    "timescaledb": {
+      "aliases": ["timescaledb", "timescale"],
+      "displayName": "TimescaleDB",
+      "defaultPort": 5432,
+      "dataPath": "/var/lib/postgresql/data",
+      "baseImage": "docker.io/timescale/timescaledb",
+      "defaultVersion": "latest-pg16",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "POSTGRES"
+    },
+    "mssql": {
+      "aliases": ["mssql", "sqlserver", "sql server"],
+      "displayName": "Microsoft SQL Server",
+      "defaultPort": 1433,
+      "dataPath": "/var/opt/mssql",
+      "baseImage": "mcr.microsoft.com/mssql/server",
+      "defaultVersion": "2022-latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "MSSQL"
+    },
+    "oracle": {
+      "aliases": ["oracle"],
+      "displayName": "Oracle Database Free",
+      "defaultPort": 1521,
+      "dataPath": "/opt/oracle/oradata",
+      "baseImage": "ghcr.io/oracle/adb-free",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "ORACLE"
+    },
+    "mongodb": {
+      "aliases": ["mongodb", "mongo"],
+      "displayName": "MongoDB",
+      "defaultPort": 27017,
+      "dataPath": "/data/db",
+      "baseImage": "docker.io/library/mongo",
+      "defaultVersion": "latest",
+      "snapshotFormat": "mongo-archive",
+      "propertyPrefix": "MONGO"
+    },
+    "db2": {
+      "aliases": ["db2", "ibmdb2"],
+      "displayName": "IBM DB2",
+      "defaultPort": 50000,
+      "dataPath": "/database",
+      "baseImage": "icr.io/db2_community/db2",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "DB2"
+    },
+    "redis": {
+      "aliases": ["redis", "valkey"],
+      "displayName": "Redis",
+      "defaultPort": 6379,
+      "secondaryPort": null,
+      "dataPath": "/data",
+      "baseImage": "docker.io/library/redis",
+      "defaultVersion": "7-alpine",
+      "snapshotFormat": "rdb",
+      "propertyPrefix": "REDIS"
+    },
+    "clickhouse": {
+      "aliases": ["clickhouse"],
+      "displayName": "ClickHouse",
+      "defaultPort": 8123,
+      "secondaryPort": 9000,
+      "dataPath": "/var/lib/clickhouse",
+      "baseImage": "docker.io/clickhouse/clickhouse-server",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "CLICKHOUSE"
+    },
+    "cockroach": {
+      "aliases": ["cockroach", "cockroachdb"],
+      "displayName": "CockroachDB",
+      "defaultPort": 26257,
+      "secondaryPort": 8080,
+      "dataPath": "/cockroach/cockroach-data",
+      "baseImage": "docker.io/cockroachdb/cockroach",
+      "defaultVersion": "latest",
+      "snapshotFormat": "sql",
+      "propertyPrefix": "COCKROACH"
+    },
+    "snowflake": {
+      "aliases": ["snowflake", "snowflake-emulator"],
+      "displayName": "Snowflake Local Emulator",
+      "defaultPort": 8080,
+      "dataPath": "/data",
+      "baseImage": "ghcr.io/nnnkkk7/snowflake-emulator",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "SNOWFLAKE"
+    },
+    "duckdb": {
+      "aliases": ["duckdb"],
+      "displayName": "DuckDB",
+      "defaultPort": 8080,
+      "dataPath": "/data",
+      "baseImage": "ghcr.io/nnnkkk7/snowflake-emulator",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "DUCKDB"
+    },
+    "databricks": {
+      "aliases": ["databricks", "spark-delta", "delta-lake"],
+      "displayName": "Databricks Local Engine",
+      "defaultPort": 10000,
+      "secondaryPort": 4040,
+      "dataPath": "/opt/spark/data",
+      "baseImage": "docker.io/apache/spark",
+      "defaultVersion": "3.5.3",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "DATABRICKS"
+    }
+  }
+}

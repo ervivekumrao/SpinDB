@@ -45,6 +45,10 @@ flowchart TD
 
 ## 2. Component Subsystems
 
+### Engine Catalog (`config/engine-catalog.json`)
+- Defines canonical engine names, aliases, default and secondary ports, data paths, image repositories, default versions, property prefixes, and snapshot formats.
+- `lib/catalog.sh` exposes catalog lookups to Bash modules and `lib/port.sh` uses the catalog before compatibility fallbacks.
+
 ### 2.1 CLI Frontend Layer (`bin/spinctl`)
 - **`bin/spinctl`**: The primary executable adhering to POSIX standards. Uses robust, order-independent parameter parsing (`while [[ $# -gt 0 ]]`). Can be symlinked or added to `$PATH` as `spinctl`.
 
