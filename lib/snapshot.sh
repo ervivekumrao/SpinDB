@@ -151,6 +151,7 @@ snapshot_create() {
 
   local meta_tmp="${meta_file}.tmp"
   {
+    echo "SCHEMA_VERSION=1"
     echo "SNAPSHOT_NAME=${snap_name}"
     echo "CONTAINER=${container}"
     echo "ENGINE=${engine}"
@@ -205,6 +206,14 @@ snapshot_restore() {
     engine="$(awk -F '=' '$1=="ENGINE"{print $2; exit}' "${meta_file}")"
   fi
   engine="$(normalize_engine_name "${engine}")"
+
+  local snapshot_engine
+  snapshot_engine="$(awk -F '=' '$1=="ENGINE"{print $2; exit}' "${meta_file}")"
+  snapshot_engine="$(normalize_engine_name "${snapshot_engine:-${engine}}")"
+  if [[ "${snapshot_engine}" != "${engine}" ]]; then
+    log_error "Snapshot '${snap_name}' was created for '${snapshot_engine}', not target engine '${engine}'."
+    return 1
+  fi
 
   log_info "Restoring snapshot '${snap_name}' into '${container}' (${engine})..."
 

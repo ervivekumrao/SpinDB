@@ -74,11 +74,25 @@ test_environment_override_precedence() {
   assert_equals "3310" "${val}" "Environment variable did not override properties"
 }
 
+test_generated_property_secret() {
+  local secret
+  secret="$(generate_property_secret)"
+  if [[ -z "${secret}" || ${#secret} -lt 32 ]]; then
+    echo "Generated property secret is missing or too short" >&2
+    return 1
+  fi
+  SPINDB_TEST_SECRET="fixed-test-secret"
+  export SPINDB_TEST_SECRET
+  assert_equals "fixed-test-secret" "$(generate_property_secret SPINDB_TEST_SECRET)" "Secret environment override mismatch"
+  unset SPINDB_TEST_SECRET
+}
+
 run_test "Read standard property" test_read_standard_key
 run_test "Verify no substring collision in key lookups" test_substring_collision
 run_test "Read complex password containing '=' and symbols" test_complex_passwords_with_equals
 run_test "Handle non-existent key gracefully" test_missing_key
 run_test "Database.properties.local override precedence" test_local_file_override_precedence
 run_test "Environment variables override property files" test_environment_override_precedence
+run_test "Generated property secrets provide secure environment-compatible values" test_generated_property_secret
 
 test_suite_end

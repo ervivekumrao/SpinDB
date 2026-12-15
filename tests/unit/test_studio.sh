@@ -55,6 +55,9 @@ pg = studio.DRIVER_CATALOG['postgres']
 assert pg['driverClass'] == 'org.postgresql.Driver'
 assert pg['fileName'].endswith('.jar')
 assert pg['downloadUrl'].startswith('https://repo1.maven.org/')
+assert studio.STUDIO_MAX_REQUEST_BYTES >= 1048576
+assert studio.STUDIO_MAX_QUERY_CHARS >= 1000
+assert studio.STUDIO_MAX_RESULT_ROWS >= 100
 "
 }
 

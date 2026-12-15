@@ -42,6 +42,7 @@ SEED_FILE=""
 INIT_DIR=""
 NETWORK_NAME=""
 CONTAINER_PROJECT=""
+CONTAINER_ENV=()
 FORCE_RECREATE=false
 FORCE_REBUILD=false
 # shellcheck disable=SC2034
@@ -141,6 +142,7 @@ ${CLR_BOLD}OPTIONS:${CLR_RESET}
   --init-dir <dir>                 Mount custom initialization scripts into entrypoint init dir
   --network <name>                 Attach container to a named container network (auto-created)
   --project <name>                 Associate container with a named SpinDB project/stack
+  --env <KEY=VALUE>                Set an additional container environment variable (repeatable)
   -f, --force                      Force recreate container if name already exists
   --rebuild                        Build local SpinDB Dockerfile image instead of fast pull
   --versions, --list-versions      List available database image versions & variants
@@ -292,6 +294,11 @@ while [[ $# -gt 0 ]]; do
       CONTAINER_PROJECT="$2"
       shift 2
       ;;
+    --env)
+      require_arg "$1" "$#"
+      CONTAINER_ENV+=("$2")
+      shift 2
+      ;;
     -f|--force)
       FORCE_RECREATE=true
       shift 1
@@ -425,6 +432,12 @@ CONTAINER_LABELS=(
 if [[ -n "${CONTAINER_PROJECT}" ]]; then
   CONTAINER_LABELS+=("--label" "spindb.project=${CONTAINER_PROJECT}")
 fi
+ENV_ARGS=()
+for env_entry in "${CONTAINER_ENV[@]}"; do
+  if [[ "${env_entry}" == *=* ]]; then
+    ENV_ARGS+=("-e" "${env_entry}")
+  fi
+done
 if [[ -n "${TTL_DURATION}" && -n "${EXPIRES_AT}" ]]; then
   CONTAINER_LABELS+=("--label" "spindb.ttl=${TTL_DURATION}" "--label" "spindb.expires_at=${EXPIRES_AT}")
 fi
@@ -587,6 +600,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "mysql" "${DEFAULT_PORT}" "${MYSQL_USER:-userid}" "${MYSQL_ROOT_PASS:-${MYSQL_PASS:-P@55w0rd}}" "${MYSQL_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -623,6 +637,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "mariadb" "${DEFAULT_PORT}" "${MARIA_USER:-userid}" "${MARIA_ROOT_PASS:-${MARIA_PASS:-P@55w0rd}}" "${MARIA_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -657,6 +672,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "redis" "${DEFAULT_PORT}" "" "${REDIS_PASS:-}" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -689,6 +705,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "clickhouse" "${DEFAULT_PORT}" "${CH_USER:-userid}" "${CH_PASS:-P@55w0rd}" "${CH_DB:-userdata}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -724,6 +741,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "postgres" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-pgdb}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -767,6 +785,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "pgvector" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-vectordb}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -810,6 +829,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "postgis" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-gisdb}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -853,6 +873,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "timescaledb" "${DEFAULT_PORT}" "${PG_USER:-userid}" "${PG_PASS:-P@55w0rd}" "${PG_DB:-tsdb}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -882,6 +903,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "mssql" "${DEFAULT_PORT}" "sa" "${SA_PASS:-P@55w0rd}" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -911,6 +933,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "mongodb" "${DEFAULT_PORT}" "${M_USER:-userid}" "${M_PASS:-P@55w0rd}" "${M_DB:-mgdb}"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -935,6 +958,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "cockroach" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -956,6 +980,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "snowflake" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -976,6 +1001,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "duckdb" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -997,6 +1023,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "oracle" "${DEFAULT_PORT}" "admin" "${ADMIN_PASS:-0raclePa55w0rd}" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -1021,6 +1048,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "db2" "${DEFAULT_PORT}" "db2inst" "${DB2_PASS:-P@55w0rd}" "$(get_property 'DB2_DBNAME')"
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
@@ -1044,6 +1072,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     apply_healthcheck "databricks" "${DEFAULT_PORT}" "" "" ""
 
     "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
       --name "${CONTAINER_DB_NAME}" \
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \

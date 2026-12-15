@@ -55,6 +55,23 @@ _extract_property_from_file() {
   awk -F '=' -v k="${key}" '$1 == k { sub(/^[^=]*=/, ""); gsub(/\r/, ""); print; exit }' "${file}"
 }
 
+generate_property_secret() {
+  local key="${1:-SPINDB_SECRET}"
+  if [[ -n "${!key+x}" ]]; then
+    printf '%s\n' "${!key}"
+    return 0
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 36 | tr -d '\n'
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import secrets; print(secrets.token_urlsafe(36), end="")'
+  elif command -v python >/dev/null 2>&1; then
+    python -c 'import secrets; print(secrets.token_urlsafe(36), end="")'
+  else
+    head -c 36 /dev/urandom | base64 | tr -d '\n'
+  fi
+}
+
 get_property() {
   local key="$1"
 

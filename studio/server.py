@@ -37,6 +37,10 @@ LIB_DIR = PROJECT_ROOT / "lib"
 DRIVERS_DIR = PROJECT_ROOT / "drivers"
 USER_CACHE_DRIVERS_DIR = Path.home() / ".cache" / "spindb" / "drivers"
 SPINCTL_BIN = PROJECT_ROOT / "bin" / "spinctl"
+STUDIO_MAX_REQUEST_BYTES = int(os.environ.get("SPINDB_STUDIO_MAX_REQUEST_BYTES", "2097152"))
+STUDIO_MAX_QUERY_CHARS = int(os.environ.get("SPINDB_STUDIO_MAX_QUERY_CHARS", "100000"))
+STUDIO_MAX_RESULT_ROWS = int(os.environ.get("SPINDB_STUDIO_MAX_RESULT_ROWS", "1000"))
+STUDIO_AUDIT_LOG = os.environ.get("SPINDB_STUDIO_AUDIT_LOG", "")
 
 # Per-process CSRF/Origin token injected into studio.html
 STUDIO_AUTH_TOKEN = secrets.token_hex(24)
@@ -330,6 +334,22 @@ def load_engine_catalog():
         return {}
 
 
+def write_studio_audit(action, details):
+    """Writes a concise redaction-safe action record to stderr or an optional audit log."""
+    record = json.dumps({
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "action": action,
+        **details,
+    }, sort_keys=True)
+    sys.stderr.write(f"[STUDIO-AUDIT] {record}\n")
+    if STUDIO_AUDIT_LOG:
+        try:
+            with open(STUDIO_AUDIT_LOG, "a", encoding="utf-8") as handle:
+                handle.write(record + "\n")
+        except OSError:
+            pass
+
+
 def resolve_container_engine(forced=None):
     """Detects available container runtime (Podman or Docker)."""
     if forced in ("podman", "docker"):
@@ -348,6 +368,28 @@ def resolve_container_engine(forced=None):
     if shutil.which("podman"):
         return "podman"
     return "docker"
+
+
+def inspect_container_environment(runtime, container_name):
+    """Reads selected credentials and database settings from live container environment."""
+    try:
+        result = subprocess.run(
+            [runtime, "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container_name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        )
+        if result.returncode != 0:
+            return {}
+        environment = {}
+        for line in result.stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                environment[key] = value
+        return environment
+    except Exception:
+        return {}
 
 
 def get_running_containers(engine=None):
@@ -450,6 +492,38 @@ def get_running_containers(engine=None):
                 dbname = props.get(f"{prefix}_DBNAME", default_catalog.get("defaultDb", "userdata"))
                 user = props.get(f"{prefix}_USER_ID", default_catalog.get("defaultUser", "userid"))
                 password = props.get(f"{prefix}_USER_PASSWORD", props.get(f"{prefix}_USER_PASS", "P@55w0rd"))
+                live_env = inspect_container_environment(runtime, cname)
+                live_db = (
+                    live_env.get("POSTGRES_DB")
+                    or live_env.get("MYSQL_DATABASE")
+                    or live_env.get("MARIADB_DATABASE")
+                    or live_env.get("CLICKHOUSE_DB")
+                    or live_env.get("MONGO_INITDB_DATABASE")
+                    or live_env.get("MSSQL_DB")
+                )
+                live_user = (
+                    live_env.get("POSTGRES_USER")
+                    or live_env.get("MYSQL_USER")
+                    or live_env.get("MARIADB_USER")
+                    or live_env.get("CLICKHOUSE_USER")
+                    or live_env.get("MONGO_INITDB_ROOT_USERNAME")
+                )
+                live_password = (
+                    live_env.get("POSTGRES_PASSWORD")
+                    or live_env.get("MYSQL_PASSWORD")
+                    or live_env.get("MYSQL_ROOT_PASSWORD")
+                    or live_env.get("MARIADB_PASSWORD")
+                    or live_env.get("MARIADB_ROOT_PASSWORD")
+                    or live_env.get("CLICKHOUSE_PASSWORD")
+                    or live_env.get("MONGO_INITDB_ROOT_PASSWORD")
+                    or live_env.get("MSSQL_SA_PASSWORD")
+                )
+                if live_db:
+                    dbname = live_db
+                if live_user:
+                    user = live_user
+                if live_password:
+                    password = live_password
                 if engine_type in ("postgis", "timescaledb") and f"{prefix}_DBNAME" not in props:
                     user = props.get("POSTGRES_USER_ID", user)
                     password = props.get("POSTGRES_USER_PASSWORD", password)
@@ -588,6 +662,11 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
     query = query.strip()
     if not query:
         return {"status": "error", "message": "Empty query provided."}
+    if len(query) > STUDIO_MAX_QUERY_CHARS:
+        return {
+            "status": "error",
+            "message": f"Query exceeds the {STUDIO_MAX_QUERY_CHARS}-character Studio limit.",
+        }
 
     # Ensure container is running
     inspect_cmd = [container_engine, "inspect", "-f", "{{.State.Running}}", container_name]
@@ -786,11 +865,15 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
             return {"status": "error", "message": f"Query execution for '{engine_name}' is not supported yet."}
 
         execution_time_ms = round((time.time() - start_time) * 1000, 2)
+        truncated = len(rows) > STUDIO_MAX_RESULT_ROWS
+        if truncated:
+            rows = rows[:STUDIO_MAX_RESULT_ROWS]
         return {
             "status": "ok",
             "columns": columns,
             "rows": rows,
             "rowCount": len(rows),
+            "truncated": truncated,
             "executionTimeMs": execution_time_ms,
         }
 
@@ -1723,7 +1806,16 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        content_length = int(self.headers.get("Content-Length", 0))
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            content_length = 0
+        if content_length > STUDIO_MAX_REQUEST_BYTES:
+            self.send_json({
+                "status": "error",
+                "message": f"Request exceeds the {STUDIO_MAX_REQUEST_BYTES}-byte Studio limit.",
+            }, status_code=413)
+            return
         body = self.rfile.read(content_length) if content_length > 0 else b"{}"
         try:
             payload = json.loads(body.decode("utf-8"))
@@ -1738,6 +1830,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             db_info = next((c for c in containers if c["name"] == cname), None)
 
             result = execute_database_query(engine, cname, query, db_info)
+            write_studio_audit("query", {
+                "container": cname,
+                "engine": engine,
+                "status": result.get("status"),
+            })
             self.send_json(result)
             return
 
@@ -1938,6 +2035,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
 
             t = threading.Thread(target=_stream_spin, daemon=True)
             t.start()
+            write_studio_audit("container_launch", {
+                "container": target_name,
+                "engine": engine,
+                "status": "initiated",
+            })
 
             self.send_json({
                 "status": "ok",
@@ -1956,6 +2058,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             if action in ("start", "stop", "restart") and name:
                 try:
                     res = subprocess.run([c_engine, action, name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                    write_studio_audit("container_action", {
+                        "container": name,
+                        "action": action,
+                        "status": "ok" if res.returncode == 0 else "error",
+                    })
                     if res.returncode == 0:
                         self.send_json({"status": "ok"})
                     else:

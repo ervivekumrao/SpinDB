@@ -95,6 +95,7 @@ To run the pre-flight check without launching a database:
 |        | `--seed`                  | Execute `.sql` seed file once container becomes healthy  | None                                  |
 |        | `--init-dir`              | Mount local directory of init `.sql`/`.sh` scripts       | None                                  |
 |        | `--network`               | Attach container to a user-defined bridge network        | Default runtime network               |
+|        | `--env <KEY=VALUE>`       | Set an additional container environment variable        | Repeatable                            |
 | `-e`   | `--engine`                | Force container runtime (`podman` or `docker`)           | Auto-detected                         |
 | `-c`   | `--check`, `--preflight`  | Run environment checkup only                             | -                                     |
 | `-h`   | `--help`                  | Display usage instructions                               | -                                     |

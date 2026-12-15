@@ -49,6 +49,11 @@ flowchart TD
 - Defines canonical engine names, aliases, default and secondary ports, data paths, image repositories, default versions, property prefixes, and snapshot formats.
 - `lib/catalog.sh` exposes catalog lookups to Bash modules and `lib/port.sh` uses the catalog before compatibility fallbacks.
 
+### Stack Manifests
+- `spindb.yaml`, `spindb.yml`, and JSON stack manifests support networks, services, versions, ports, volumes, TTLs, seeds, bind addresses, environment variables, init directories, and `depends_on`.
+- Stack launch ordering follows `depends_on`; unresolved or circular dependencies fail before provisioning.
+- `spinctl compose validate` validates duplicate names and empty service definitions.
+
 ### 2.1 CLI Frontend Layer (`bin/spinctl`)
 - **`bin/spinctl`**: The primary executable adhering to POSIX standards. Uses robust, order-independent parameter parsing (`while [[ $# -gt 0 ]]`). Can be symlinked or added to `$PATH` as `spinctl`.
 

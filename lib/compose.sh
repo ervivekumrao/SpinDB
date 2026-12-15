@@ -40,92 +40,197 @@ _parse_spindb_stack_tsv() {
   command -v python3 >/dev/null 2>&1 || py_cmd="python"
 
   "${py_cmd}" - "${stack_file}" <<'PY'
+import json
 import sys
 
 path = sys.argv[1]
-with open(path, "r", encoding="utf-8") as f:
-    lines = f.readlines()
+try:
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+except OSError as exc:
+    print(f"ERROR|{exc}", file=sys.stderr)
+    raise SystemExit(1)
 
 network = "spindb-net"
 services = []
-in_services = False
-current = None
-services_indent = None
-svc_indent = None
 
-for raw in lines:
-    stripped_nl = raw.rstrip("\r\n")
-    # Strip inline comments unless quoted
-    clean = stripped_nl
-    if "#" in clean:
-        in_s = in_d = False
-        for idx, ch in enumerate(clean):
-            if ch == "'" and not in_d:
-                in_s = not in_s
-            elif ch == '"' and not in_s:
-                in_d = not in_d
-            elif ch == "#" and not in_s and not in_d:
-                clean = clean[:idx]
-                break
-    if not clean.strip():
-        continue
+if path.lower().endswith(".json"):
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as exc:
+        print(f"ERROR|Invalid JSON: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+    network = str(document.get("network", "spindb-net"))
+    raw_services = document.get("services", document.get("databases", {}))
+    if not isinstance(raw_services, dict):
+        print("ERROR|services must be an object", file=sys.stderr)
+        raise SystemExit(1)
+    for name, raw in raw_services.items():
+        if not isinstance(raw, dict):
+            print(f"ERROR|Service {name} must be an object", file=sys.stderr)
+            raise SystemExit(1)
+        services.append({
+            "name": str(raw.get("name", name)),
+            "engine": str(raw.get("engine", raw.get("type", "postgres"))),
+            "version": str(raw.get("version", "latest")),
+            "port": str(raw.get("port", "")),
+            "memory": str(raw.get("memory", "")),
+            "cpus": str(raw.get("cpus", "")),
+            "volume": str(raw.get("volume", raw.get("data_dir", ""))),
+            "ttl": str(raw.get("ttl", "")),
+            "seed": str(raw.get("seed", "")),
+            "bind": str(raw.get("bind", "")),
+            "depends_on": raw.get("depends_on", []),
+            "env": raw.get("environment", raw.get("env", {})),
+            "init_dir": str(raw.get("init_dir", "")),
+            "healthcheck": str(raw.get("healthcheck", "")),
+        })
+else:
+    lines = text.splitlines()
 
-    indent = len(clean) - len(clean.lstrip(" "))
-    content = clean.strip()
+    in_services = False
+    current = None
+    services_indent = None
+    svc_indent = None
+    block_key = ""
+    block_indent = 0
 
-    if indent == 0:
-        if content.startswith("network:"):
-            network = content.split(":", 1)[1].strip().strip('"').strip("'") or "spindb-net"
+    def scalar(value):
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            return value[1:-1]
+        return value
+
+    def strip_comment(raw):
+        in_single = False
+        in_double = False
+        for index, char in enumerate(raw):
+            if char == "'" and not in_double:
+                in_single = not in_single
+            elif char == '"' and not in_single:
+                in_double = not in_double
+            elif char == "#" and not in_single and not in_double:
+                return raw[:index]
+        return raw
+
+    for raw in lines:
+        clean = strip_comment(raw).rstrip()
+        if not clean.strip():
+            continue
+        indent = len(clean) - len(clean.lstrip(" "))
+        content = clean.strip()
+
+        if indent == 0:
+            if content.startswith("network:"):
+                network = scalar(content.split(":", 1)[1]) or "spindb-net"
+                in_services = False
+                continue
+            if content.startswith("services:") or content.startswith("databases:"):
+                in_services = True
+                services_indent = indent
+                continue
             in_services = False
             continue
-        elif content.startswith("services:") or content.startswith("databases:"):
-            in_services = True
-            services_indent = indent
-            continue
-        else:
-            in_services = False
+
+        if not in_services:
             continue
 
-    if not in_services:
-        continue
+        if block_key and indent > block_indent:
+            if block_key == "depends_on" and content.startswith("-"):
+                item = scalar(content[1:].strip())
+                if item:
+                    current["depends_on"].append(item)
+                continue
+            if block_key == "env":
+                if content.startswith("-"):
+                    item = scalar(content[1:].strip())
+                    if "=" in item:
+                        env_key, env_value = item.split("=", 1)
+                        current["env"][scalar(env_key)] = scalar(env_value)
+                elif ":" in content:
+                    env_key, env_value = content.split(":", 1)
+                    current["env"][scalar(env_key)] = scalar(env_value)
+                elif "=" in content:
+                    env_key, env_value = content.split("=", 1)
+                    current["env"][scalar(env_key)] = scalar(env_value)
+                continue
 
-    if svc_indent is None or indent <= (services_indent + 2 if indent <= (svc_indent or indent) else svc_indent):
-        if content.endswith(":") and (svc_indent is None or indent <= svc_indent):
-            svc_indent = indent
-            svc_name = content[:-1].strip().strip('"').strip("'")
-            current = {
-                "name": svc_name,
-                "engine": "postgres",
-                "version": "latest",
-                "port": "",
-                "memory": "",
-                "cpus": "",
-                "volume": "",
-                "ttl": "",
-                "seed": "",
-                "bind": "",
-            }
-            services.append(current)
+        if svc_indent is None or indent <= svc_indent:
+            if content.endswith(":"):
+                svc_indent = indent
+                block_key = ""
+                name = scalar(content[:-1])
+                current = {
+                    "name": name,
+                    "engine": "postgres",
+                    "version": "latest",
+                    "port": "",
+                    "memory": "",
+                    "cpus": "",
+                    "volume": "",
+                    "ttl": "",
+                    "seed": "",
+                    "bind": "",
+                    "depends_on": [],
+                    "env": {},
+                    "init_dir": "",
+                    "healthcheck": "",
+                }
+                services.append(current)
+                continue
+
+        if current is None or ":" not in content:
             continue
-
-    if current is not None and ":" in content:
-        k, v = content.split(":", 1)
-        k = k.strip()
-        v = v.strip().strip('"').strip("'")
-        if k in ("type", "engine"):
-            current["engine"] = v
-        elif k in ("name", "container_name"):
-            if v:
-                current["name"] = v
-        elif k in current:
-            current[k] = v
+        key, raw_value = content.split(":", 1)
+        key = key.strip()
+        raw_value = raw_value.strip()
+        value = scalar(raw_value)
+        if key not in ("depends_on", "env", "environment"):
+            block_key = ""
+        if key in ("type", "engine"):
+            current["engine"] = value
+        elif key in ("name", "container_name"):
+            if value:
+                current["name"] = value
+        elif key in ("init_dir", "init-dir"):
+            current["init_dir"] = value
+        elif key == "depends_on":
+            current["depends_on"] = [] if not value else [item.strip() for item in value.strip("[]").split(",") if item.strip()]
+            block_key = "depends_on"
+            block_indent = indent
+        elif key in ("env", "environment"):
+            current["env"] = {}
+            block_key = "env"
+            block_indent = indent
+            if raw_value.startswith("["):
+                try:
+                    current["env"] = {item.split("=", 1)[0]: item.split("=", 1)[1] for item in json.loads(raw_value) if "=" in item}
+                except json.JSONDecodeError:
+                    pass
+        elif key in ("healthcheck", "health_check"):
+            current["healthcheck"] = value
+        elif key in current:
+            current[key] = value
 
 print(f"NET|{network}")
 for s in services:
+    dependencies = s["depends_on"]
+    if isinstance(dependencies, str):
+        dependencies = [dependencies]
+    dependencies = ",".join(str(item) for item in dependencies)
+    env = s["env"]
+    if isinstance(env, list):
+        env_items = [str(item) for item in env]
+    elif isinstance(env, dict):
+        env_items = [f"{key}={value}" for key, value in env.items()]
+    else:
+        env_items = []
+    env_value = ";".join(env_items)
     print(
         "SVC|" + "|".join([
             s["name"], s["engine"], s["version"], s["port"],
-            s["memory"], s["cpus"], s["volume"], s["ttl"], s["seed"], s["bind"]
+            s["memory"], s["cpus"], s["volume"], s["ttl"], s["seed"], s["bind"],
+            dependencies, env_value, s["init_dir"], s["healthcheck"]
         ])
     )
 PY
@@ -164,8 +269,45 @@ compose_up() {
   stack_project="$(basename "${stack_file}")"
   stack_project="${stack_project%.*}"
 
-  for line in "${svc_lines[@]}"; do
-    IFS='|' read -r s_name s_engine s_ver s_port s_mem s_cpus s_vol s_ttl s_seed s_bind <<< "${line}"
+  local ordered_services=()
+  local remaining=("${svc_lines[@]}")
+  local service_name
+  local progress
+  while [[ ${#remaining[@]} -gt 0 ]]; do
+    progress=false
+    local next_remaining=()
+    for line in "${remaining[@]}"; do
+      IFS='|' read -r s_name s_engine s_ver s_port s_mem s_cpus s_vol s_ttl s_seed s_bind s_depends s_env s_init s_health <<< "${line}"
+      local dependencies_ready=true
+      local dep
+      if [[ -n "${s_depends}" ]]; then
+        IFS=',' read -r -a dep_list <<< "${s_depends}"
+        for dep in "${dep_list[@]}"; do
+          dep="${dep//[[:space:]]/}"
+          local ready=false
+          for ordered_line in "${ordered_services[@]}"; do
+            IFS='|' read -r ordered_name _ <<< "${ordered_line}"
+            [[ "${ordered_name}" == "${dep}" ]] && ready=true
+          done
+          [[ "${ready}" == "true" ]] || dependencies_ready=false
+        done
+      fi
+      if [[ "${dependencies_ready}" == "true" ]]; then
+        ordered_services+=("${line}")
+        progress=true
+      else
+        next_remaining+=("${line}")
+      fi
+    done
+    if [[ "${progress}" == "false" ]]; then
+      log_error "Circular or unresolved depends_on entry in '${stack_file}'."
+      return 1
+    fi
+    remaining=("${next_remaining[@]}")
+  done
+
+  for line in "${ordered_services[@]}"; do
+    IFS='|' read -r s_name s_engine s_ver s_port s_mem s_cpus s_vol s_ttl s_seed s_bind s_depends s_env s_init s_health <<< "${line}"
     if [[ -z "${s_name}" || -z "${s_engine}" ]]; then
       log_error "Invalid service entry in '${stack_file}'. Both name and engine are required."
       return 1
@@ -182,6 +324,18 @@ compose_up() {
     [[ -n "${s_vol}" ]] && args+=("-d" "${s_vol}")
     [[ -n "${s_ttl}" ]] && args+=("--ttl" "${s_ttl}")
     [[ -n "${s_bind}" ]] && args+=("-b" "${s_bind}")
+    if [[ -n "${s_init}" ]]; then
+      if [[ "${s_init}" != /* ]]; then
+        s_init="${stack_dir}/${s_init}"
+      fi
+      args+=("--init-dir" "${s_init}")
+    fi
+    if [[ -n "${s_env}" ]]; then
+      IFS=';' read -r -a env_list <<< "${s_env}"
+      for env_entry in "${env_list[@]}"; do
+        [[ -n "${env_entry}" ]] && args+=("--env" "${env_entry}")
+      done
+    fi
     if [[ -n "${s_seed}" ]]; then
       if [[ "${s_seed}" != /* ]]; then
         s_seed="${stack_dir}/${s_seed}"
@@ -252,6 +406,42 @@ compose_status() {
   done
 }
 
+compose_validate() {
+  local stack_file="$1"
+  local parsed
+  parsed="$(_parse_spindb_stack_tsv "${stack_file}")" || return 1
+  local names=()
+  local engines=()
+  local duplicates=false
+  local row
+  while IFS= read -r row; do
+    if [[ "${row}" == SVC\|* ]]; then
+      IFS='|' read -r s_name s_engine _ <<< "${row#SVC|}"
+      if [[ -z "${s_name}" || -z "${s_engine}" ]]; then
+        log_error "Every service requires a name and engine."
+        return 1
+      fi
+      local existing
+      for existing in "${names[@]}"; do
+        if [[ "${existing}" == "${s_name}" ]]; then
+          duplicates=true
+        fi
+      done
+      names+=("${s_name}")
+      engines+=("${s_engine}")
+    fi
+  done <<< "${parsed}"
+  if [[ "${duplicates}" == "true" ]]; then
+    log_error "Duplicate service names found in '${stack_file}'."
+    return 1
+  fi
+  if [[ ${#names[@]} -eq 0 ]]; then
+    log_error "No services defined in '${stack_file}'."
+    return 1
+  fi
+  log_success "Validated ${#names[@]} service(s) in '${stack_file}'."
+}
+
 handle_compose_command() {
   local action="$1"
   shift || true
@@ -305,6 +495,9 @@ handle_compose_command() {
       ;;
     status|ps)
       compose_status "${stack_file}"
+      ;;
+    validate|check)
+      compose_validate "${stack_file}"
       ;;
     *)
       log_error "Unknown compose action: ${action}"

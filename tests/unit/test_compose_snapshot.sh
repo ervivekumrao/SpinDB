@@ -58,9 +58,49 @@ test_snapshot_list_on_empty_dir() {
   rm -rf "${tmp_snap}"
 }
 
+test_nested_compose_features_parse() {
+  local tmp_stack
+  tmp_stack="$(mktemp)"
+  cat > "${tmp_stack}" <<'EOF'
+network: test-net
+services:
+  cache:
+    engine: redis
+    port: 6380
+    depends_on:
+      - postgres
+    environment:
+      REDIS_PASSWORD: test-password
+    init_dir: ./init
+EOF
+  local tsv
+  tsv="$(_parse_spindb_stack_tsv "${tmp_stack}")"
+  assert_contains "${tsv}" "cache|redis|latest|6380" "Nested compose service fields missing"
+  assert_contains "${tsv}" "postgres" "Nested depends_on missing"
+  assert_contains "${tsv}" "REDIS_PASSWORD=test-password" "Nested environment missing"
+  assert_contains "${tsv}" "./init" "Nested init_dir missing"
+  rm -f "${tmp_stack}"
+}
+
+test_json_stack_parser() {
+  local tmp_stack
+  tmp_stack="$(mktemp --suffix=.json)"
+  cat > "${tmp_stack}" <<'EOF'
+{"network":"json-net","services":{"pg":{"engine":"postgres","port":5439,"depends_on":["cache"]},"cache":{"engine":"redis","port":6381}}}
+EOF
+  local tsv
+  tsv="$(_parse_spindb_stack_tsv "${tmp_stack}")"
+  assert_contains "${tsv}" "json-net" "JSON stack network missing"
+  assert_contains "${tsv}" "pg|postgres|latest|5439" "JSON postgres service missing"
+  assert_contains "${tsv}" "cache|redis|latest|6381" "JSON redis service missing"
+  rm -f "${tmp_stack}"
+}
+
 run_test "Parse examples/spindb.yaml stack definition into TSV" test_sample_spindb_yaml_parses
 run_test "Resolve explicit spindb.yaml compose file" test_find_compose_file_explicit
 run_test "Snapshot directory resolution and name sanitization" test_snapshot_dir_and_name_sanitization
 run_test "Snapshot listing handles empty snapshot directory cleanly" test_snapshot_list_on_empty_dir
+run_test "Parse nested compose dependencies, environment, and init directory" test_nested_compose_features_parse
+run_test "Parse JSON stack manifests" test_json_stack_parser
 
 test_suite_end
