@@ -49,7 +49,7 @@ test_default_engine_ports() {
   assert_equals "8123" "$(get_default_port_for_engine "clickhouse")" "Wrong port for clickhouse"
   assert_equals "26257" "$(get_default_port_for_engine "cockroach")" "Wrong port for cockroach"
   assert_equals "8080" "$(get_default_port_for_engine "snowflake")" "Wrong port for snowflake"
-  assert_equals "8080" "$(get_default_port_for_engine "duckdb")" "Wrong port for duckdb"
+  assert_equals "8088" "$(get_default_port_for_engine "duckdb")" "Wrong port for duckdb"
   assert_equals "50000" "$(get_default_port_for_engine "db2")" "Wrong port for db2"
   assert_equals "10000" "$(get_default_port_for_engine "databricks")" "Wrong port for databricks"
 }

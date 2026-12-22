@@ -16,13 +16,20 @@ source "${TESTS_DIR}/test_harness.sh"
 test_suite_start "Live Integration: Compose Stack, Snapshots, TTL Prune & JSON Output"
 
 resolve_test_engine() {
+  if [[ -n "${SPINDB_TEST_ENGINE:-}" ]]; then
+    if command -v "${SPINDB_TEST_ENGINE}" >/dev/null 2>&1 && "${SPINDB_TEST_ENGINE}" info >/dev/null 2>&1; then
+      echo "${SPINDB_TEST_ENGINE}"
+      return 0
+    fi
+    return 1
+  fi
   if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
     echo "podman"
   elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     echo "docker"
   fi
 }
-ACTIVE_ENGINE="$(resolve_test_engine)"
+ACTIVE_ENGINE="$(resolve_test_engine || true)"
 
 TMP_DIR="$(mktemp -d)"
 export SPINDB_SNAPSHOT_DIR="${TMP_DIR}/snapshots"

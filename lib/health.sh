@@ -56,17 +56,24 @@ build_healthcheck_args() {
   local start_period="3s"
   local retries="5"
 
+  if [[ -n "${internal_port}" && ! "${internal_port}" =~ ^[0-9]+$ ]]; then
+    log_warn "Ignoring non-numeric internal port '${internal_port}' for healthcheck on '${norm}'."
+    internal_port=""
+  fi
+
   # Note: Probes reference container-side environment variables rather than
-  # embedding plaintext passwords into OCI container healthcheck metadata.
+  # embedding plaintext passwords or interpolating untrusted user/db names into
+  # OCI container healthcheck shell metadata.
   case "${norm}" in
     postgres|postgresql|pgvector|postgis|timescaledb)
-      cmd="pg_isready -p ${internal_port:-5432} -U ${user:-userid} -d ${dbname:-pgdb}"
+      # shellcheck disable=SC2016
+      cmd="sh -c 'pg_isready -p ${internal_port:-5432} -U \"\${POSTGRES_USER:-userid}\" -d \"\${POSTGRES_DB:-pgdb}\"'"
       interval="2s"
       start_period="2s"
       ;;
     mysql)
       # shellcheck disable=SC2016
-      cmd="sh -c 'MYSQL_PWD=\"\${MYSQL_ROOT_PASSWORD:-\${MYSQL_PASSWORD}}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root || MYSQL_PWD=\"\${MYSQL_PASSWORD}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u \"${user:-userid}\"'"
+      cmd="sh -c 'MYSQL_PWD=\"\${MYSQL_ROOT_PASSWORD:-\${MYSQL_PASSWORD}}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u root || MYSQL_PWD=\"\${MYSQL_PASSWORD}\" mysqladmin ping -h 127.0.0.1 -P ${internal_port:-3306} -u \"\${MYSQL_USER:-userid}\"'"
       interval="3s"
       start_period="5s"
       ;;
@@ -100,13 +107,18 @@ build_healthcheck_args() {
       ;;
     mssql)
       # shellcheck disable=SC2016
-      cmd="sh -c 'if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"\${MSSQL_SA_PASSWORD}\" -C -Q \"SELECT 1\"; else /opt/mssql-tools/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -P \"\${MSSQL_SA_PASSWORD}\" -Q \"SELECT 1\"; fi'"
+      cmd="sh -c 'export SQLCMDPASSWORD=\"\${MSSQL_SA_PASSWORD}\"; if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -C -Q \"SELECT 1\"; else /opt/mssql-tools/bin/sqlcmd -S localhost,${internal_port:-1433} -U sa -Q \"SELECT 1\"; fi'"
       interval="5s"
       timeout="4s"
       start_period="10s"
       ;;
-    snowflake|duckdb)
+    snowflake)
       cmd="wget -q --spider \"http://127.0.0.1:${internal_port:-8080}/\" || curl -sf \"http://127.0.0.1:${internal_port:-8080}/\" || exit 1"
+      interval="3s"
+      start_period="2s"
+      ;;
+    duckdb)
+      cmd="python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${internal_port:-8088}/health', timeout=2)\" || exit 1"
       interval="3s"
       start_period="2s"
       ;;
@@ -117,7 +129,7 @@ build_healthcheck_args() {
       ;;
     db2|ibmdb2)
       # shellcheck disable=SC2016
-      cmd="sh -c 'su - \${DB2INSTANCE:-db2inst} -c \"db2 connect to ${dbname:-ibmdb};\"'"
+      cmd="sh -c 'su - \"\${DB2INSTANCE:-db2inst}\" -c \"db2 connect to \\\"\\${DBNAME:-ibmdb}\\\";\"'"
       interval="5s"
       timeout="4s"
       start_period="15s"

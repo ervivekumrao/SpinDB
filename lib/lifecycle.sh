@@ -19,6 +19,8 @@ source "${PROJECT_ROOT}/lib/studio.sh"
 source "${PROJECT_ROOT}/lib/snapshot.sh"
 # shellcheck source=lib/compose.sh
 source "${PROJECT_ROOT}/lib/compose.sh"
+# shellcheck source=lib/doctor.sh
+source "${PROJECT_ROOT}/lib/doctor.sh"
 
 resolve_lifecycle_engine() {
   if [[ -n "${CONTAINER_ENGINE:-}" ]]; then
@@ -52,8 +54,30 @@ _json_escape() {
   s="${s//\\/\\\\}"
   s="${s//\"/\\\"}"
   s="${s//$'\n'/\\n}"
+  s="${s//$'\t'/\\t}"
   s="${s//$'\r'/}"
   printf '%s' "${s}"
+}
+
+_urlencode() {
+  local raw="$1"
+  local py_cmd=""
+  command -v python3 >/dev/null 2>&1 && py_cmd="python3" || { command -v python >/dev/null 2>&1 && py_cmd="python"; }
+  if [[ -n "${py_cmd}" ]]; then
+    "${py_cmd}" -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""), end="")' "${raw}"
+  else
+    # Pure-Bash RFC 3986 fallback
+    local i ch out="" hex
+    local LC_ALL=C
+    for (( i=0; i<${#raw}; i++ )); do
+      ch="${raw:i:1}"
+      case "${ch}" in
+        [a-zA-Z0-9.~_-]) out+="${ch}" ;;
+        *) printf -v hex '%%%02X' "'${ch}"; out+="${hex}" ;;
+      esac
+    done
+    printf '%s' "${out}"
+  fi
 }
 
 seed_database_container() {
@@ -92,14 +116,15 @@ seed_database_container() {
       user="$(_inspect_container_env "${target}" "MYSQL_USER|MARIADB_USER" "userid")"
       pass="$(_inspect_container_env "${target}" "MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD" "P@55w0rd")"
       db="$(_inspect_container_env "${target}" "MYSQL_DATABASE|MARIADB_DATABASE" "userdata")"
-      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${target}" sh -c "command -v mariadb >/dev/null 2>&1 && mariadb -u root \"${db}\" || mysql -u root \"${db}\" || mysql -u \"${user}\" \"${db}\"" < "${seed_file}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${target}" sh -c 'if command -v mariadb >/dev/null 2>&1; then mariadb -u root "$2"; else mysql -u root "$2" || mysql -u "$1" "$2"; fi' _ "${user}" "${db}" < "${seed_file}"
       ;;
     clickhouse)
       local user pass db
       user="$(_inspect_container_env "${target}" "CLICKHOUSE_USER" "userid")"
       pass="$(_inspect_container_env "${target}" "CLICKHOUSE_PASSWORD" "P@55w0rd")"
       db="$(_inspect_container_env "${target}" "CLICKHOUSE_DB" "userdata")"
-      "${CONTAINER_ENGINE}" exec -i "${target}" clickhouse-client --user "${user}" --password "${pass}" --database "${db}" --multiquery < "${seed_file}"
+      "${CONTAINER_ENGINE}" exec -i -e CLICKHOUSE_PASSWORD="${pass}" "${target}" clickhouse-client --user "${user}" --password "${pass}" --database "${db}" --multiquery < "${seed_file}"
       ;;
     cockroach)
       local db
@@ -110,14 +135,16 @@ seed_database_container() {
       local pass db
       pass="$(_inspect_container_env "${target}" "MSSQL_SA_PASSWORD" "P@55w0rd")"
       db="$(_inspect_container_env "${target}" "MSSQL_DB" "mssql")"
-      "${CONTAINER_ENGINE}" exec -i -e SQLCMDPASSWORD="${pass}" "${target}" bash -c "if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -d \"${db}\"; else /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -d \"${db}\"; fi" < "${seed_file}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -i -e SQLCMDPASSWORD="${pass}" "${target}" bash -c 'if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -d "$1"; else /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -d "$1"; fi' _ "${db}" < "${seed_file}"
       ;;
     mongodb)
       local user pass db
       user="$(_inspect_container_env "${target}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
       pass="$(_inspect_container_env "${target}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
       db="$(_inspect_container_env "${target}" "MONGO_INITDB_DATABASE" "mgdb")"
-      "${CONTAINER_ENGINE}" exec -i "${target}" mongosh --quiet -u "${user}" -p "${pass}" --authenticationDatabase admin "${db}" < "${seed_file}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -i -e MONGO_SEED_USER="${user}" -e MONGO_SEED_PASS="${pass}" -e MONGO_SEED_DB="${db}" "${target}" sh -c 'exec mongosh --quiet --username "$MONGO_SEED_USER" --password "$MONGO_SEED_PASS" --authenticationDatabase admin "$MONGO_SEED_DB"' < "${seed_file}"
       ;;
     redis)
       local pass
@@ -169,7 +196,7 @@ _print_status_json() {
     joined="${items[*]}"
     IFS="$old_ifs"
   fi
-  printf '{"status":"ok","engine":"%s","containers":[%s]}\n' "${CONTAINER_ENGINE}" "${joined}"
+  printf '{"status":"ok","engine":"%s","containers":[%s]}\n' "$(_json_escape "${CONTAINER_ENGINE}")" "${joined}"
 }
 
 handle_lifecycle_command() {
@@ -181,6 +208,14 @@ handle_lifecycle_command() {
       shift 1
       launch_studio "$@"
       exit 0
+      ;;
+    doctor)
+      run_doctor
+      exit $?
+      ;;
+    completions|completion)
+      print_shell_completions "${target:-bash}"
+      exit $?
       ;;
     versions|list-versions|list_versions)
       local engine="${target}"
@@ -331,16 +366,22 @@ handle_lifecycle_command() {
         fi
         exit 0
       fi
-      local name="${target:-${CONTAINER_DB_NAME:-localdb}}"
-      log_info "Stopping container '${name}'..."
-      "${CONTAINER_ENGINE}" stop "${name}"
+      if [[ -z "${target}" ]]; then
+        log_error "Target container name required for 'stop'. Usage: spinctl stop <name|--all>"
+        exit 1
+      fi
+      log_info "Stopping container '${target}'..."
+      "${CONTAINER_ENGINE}" stop "${target}"
       exit 0
       ;;
 
     logs)
-      local name="${target:-${CONTAINER_DB_NAME:-localdb}}"
-      log_info "Following logs for '${name}'..."
-      "${CONTAINER_ENGINE}" logs -f "${name}"
+      if [[ -z "${target}" ]]; then
+        log_error "Target container name required for 'logs'. Usage: spinctl logs <name>"
+        exit 1
+      fi
+      log_info "Following logs for '${target}'..."
+      "${CONTAINER_ENGINE}" logs -f "${target}"
       exit 0
       ;;
 
@@ -354,9 +395,12 @@ handle_lifecycle_command() {
         fi
         exit 0
       fi
-      local name="${target:-${CONTAINER_DB_NAME:-localdb}}"
-      log_info "Stopping and removing container '${name}'..."
-      "${CONTAINER_ENGINE}" rm -f "${name}"
+      if [[ -z "${target}" ]]; then
+        log_error "Target container name required for 'rm'. Usage: spinctl rm <name|--all>"
+        exit 1
+      fi
+      log_info "Stopping and removing container '${target}'..."
+      "${CONTAINER_ENGINE}" rm -f "${target}"
       exit 0
       ;;
 
@@ -409,7 +453,7 @@ handle_lifecycle_command() {
           "${CONTAINER_ENGINE}" exec -it "${target}" /cockroach/cockroach sql --insecure || "${CONTAINER_ENGINE}" exec -it "${target}" sh
           ;;
         mssql)
-          "${CONTAINER_ENGINE}" exec -it "${target}" bash -c 'if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "${MSSQL_SA_PASSWORD}"; else /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P "${MSSQL_SA_PASSWORD}"; fi' || \
+          "${CONTAINER_ENGINE}" exec -it "${target}" bash -c 'export SQLCMDPASSWORD="${MSSQL_SA_PASSWORD}"; if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa; else /opt/mssql-tools/bin/sqlcmd -S localhost -U sa; fi' || \
           "${CONTAINER_ENGINE}" exec -it "${target}" bash
           ;;
         databricks)
@@ -426,15 +470,17 @@ handle_lifecycle_command() {
 
     env)
       if [[ -z "${target}" ]]; then
-        log_error "Target container name required for 'env'. Usage: spinctl env <container-name> [--format env|json|jdbc]"
+        log_error "Target container name required for 'env'. Usage: spinctl env <container-name> [--format env|json|jdbc] [--mask]"
         exit 1
       fi
       local fmt="env"
+      local mask_secrets=false
       shift 2 || true
       while [[ $# -gt 0 ]]; do
         case "$1" in
           --json) fmt="json"; shift 1 ;;
           --jdbc) fmt="jdbc"; shift 1 ;;
+          --mask|--redact) mask_secrets=true; shift 1 ;;
           --format)
             fmt="${2:-env}"
             shift 2 || shift 1
@@ -443,60 +489,90 @@ handle_lifecycle_command() {
         esac
       done
 
-      local engine_type ports host_port db_name db_user db_pass jdbc_url db_url
+      local engine_type default_port ports host_port db_name db_user db_pass jdbc_url db_url
+      local enc_user enc_pass enc_db disp_pass uri_pass
       engine_type="$("${CONTAINER_ENGINE}" inspect -f '{{index .Config.Labels "spindb.engine"}}' "${target}" 2>/dev/null || echo "database")"
       engine_type="$(normalize_engine_name "${engine_type}")"
-      ports="$("${CONTAINER_ENGINE}" port "${target}" 2>/dev/null || echo "")"
+      default_port="$(get_default_port_for_engine "${engine_type}")"
+      ports="$("${CONTAINER_ENGINE}" port "${target}" "${default_port}" 2>/dev/null || true)"
+      if [[ -z "${ports}" ]]; then
+        ports="$("${CONTAINER_ENGINE}" port "${target}" 2>/dev/null || echo "")"
+      fi
       host_port="$(echo "${ports}" | head -n 1 | awk -F ':' '{print $NF}' || echo "")"
-      [[ -z "${host_port}" ]] && host_port="$(get_default_port_for_engine "${engine_type}")"
+      [[ -z "${host_port}" ]] && host_port="${default_port}"
 
       db_name="$(_inspect_container_env "${target}" "POSTGRES_DB|MYSQL_DATABASE|MARIADB_DATABASE|CLICKHOUSE_DB|MONGO_INITDB_DATABASE|MSSQL_DB|DBNAME|SNOWFLAKE_DATABASE" "localdb")"
       db_user="$(_inspect_container_env "${target}" "POSTGRES_USER|MYSQL_USER|MARIADB_USER|CLICKHOUSE_USER|MONGO_INITDB_ROOT_USERNAME|DB2INSTANCE|SNOWFLAKE_USER" "userid")"
       db_pass="$(_inspect_container_env "${target}" "POSTGRES_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD|CLICKHOUSE_PASSWORD|MONGO_INITDB_ROOT_PASSWORD|MSSQL_SA_PASSWORD|ADMIN_PASSWORD|DB2INST1_PASSWORD|REDIS_PASSWORD|SNOWFLAKE_PASSWORD" "P@55w0rd")"
 
+      if [[ "${engine_type}" == "redis" && ( -z "${db_pass}" || "${db_pass}" == "REDIS_PASSWORD_VALUE" ) ]]; then
+        db_pass=""
+      fi
+
+      disp_pass="${db_pass}"
+      if [[ "${mask_secrets}" == "true" && -n "${disp_pass}" ]]; then
+        disp_pass="********"
+      fi
+      enc_user="$(_urlencode "${db_user}")"
+      enc_db="$(_urlencode "${db_name}")"
+      if [[ "${mask_secrets}" == "true" && -n "${db_pass}" ]]; then
+        uri_pass="********"
+      else
+        uri_pass="$(_urlencode "${db_pass}")"
+      fi
+      enc_pass="${uri_pass}"
+
       case "${engine_type}" in
         postgres|pgvector|postgis|timescaledb)
-          jdbc_url="jdbc:postgresql://127.0.0.1:${host_port}/${db_name}"
-          db_url="postgresql://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          jdbc_url="jdbc:postgresql://127.0.0.1:${host_port}/${enc_db}"
+          db_url="postgresql://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
           ;;
         mysql)
-          jdbc_url="jdbc:mysql://127.0.0.1:${host_port}/${db_name}?allowPublicKeyRetrieval=true&useSSL=false"
-          db_url="mysql://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          jdbc_url="jdbc:mysql://127.0.0.1:${host_port}/${enc_db}?allowPublicKeyRetrieval=true&useSSL=false"
+          db_url="mysql://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
           ;;
         mariadb)
-          jdbc_url="jdbc:mariadb://127.0.0.1:${host_port}/${db_name}"
-          db_url="mariadb://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          jdbc_url="jdbc:mariadb://127.0.0.1:${host_port}/${enc_db}"
+          db_url="mariadb://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
           ;;
         mssql)
           db_user="sa"
+          enc_user="sa"
           db_name="${db_name:-mssql}"
+          enc_db="$(_urlencode "${db_name}")"
           jdbc_url="jdbc:sqlserver://127.0.0.1:${host_port};databaseName=${db_name};trustServerCertificate=true;"
-          db_url="sqlserver://${db_user}:${db_pass}@127.0.0.1:${host_port}?database=${db_name}"
+          db_url="sqlserver://${enc_user}:${enc_pass}@127.0.0.1:${host_port}?database=${enc_db}"
           ;;
         oracle)
           db_user="admin"
+          enc_user="admin"
           db_name="oracledb"
           jdbc_url="jdbc:oracle:thin:@//127.0.0.1:${host_port}/${db_name}"
-          db_url="oracle://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          db_url="oracle://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${db_name}"
           ;;
         db2)
           db_user="db2inst"
-          jdbc_url="jdbc:db2://127.0.0.1:${host_port}/${db_name}"
-          db_url="db2://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          enc_user="db2inst"
+          jdbc_url="jdbc:db2://127.0.0.1:${host_port}/${enc_db}"
+          db_url="db2://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
           ;;
         mongodb)
-          jdbc_url="jdbc:mongodb://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}?authSource=admin"
-          db_url="mongodb://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}?authSource=admin"
+          jdbc_url="jdbc:mongodb://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}?authSource=admin"
+          db_url="mongodb://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}?authSource=admin"
           ;;
         redis)
           db_user="default"
           db_name="0"
-          jdbc_url="redis://:${db_pass}@127.0.0.1:${host_port}/0"
+          if [[ -n "${db_pass}" ]]; then
+            jdbc_url="redis://:${enc_pass}@127.0.0.1:${host_port}/0"
+          else
+            jdbc_url="redis://127.0.0.1:${host_port}/0"
+          fi
           db_url="${jdbc_url}"
           ;;
         clickhouse)
-          jdbc_url="jdbc:ch://127.0.0.1:${host_port}/${db_name}"
-          db_url="http://${db_user}:${db_pass}@127.0.0.1:${host_port}/${db_name}"
+          jdbc_url="jdbc:ch://127.0.0.1:${host_port}/${enc_db}"
+          db_url="http://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
           ;;
         cockroach)
           db_user="root"
@@ -509,21 +585,28 @@ handle_lifecycle_command() {
           db_url="http://127.0.0.1:${host_port}"
           ;;
         databricks)
-          jdbc_url="jdbc:hive2://127.0.0.1:${host_port}/${db_name};auth=noSasl"
+          jdbc_url="jdbc:hive2://127.0.0.1:${host_port}/${enc_db};auth=noSasl"
           db_url="${jdbc_url}"
           ;;
         *)
-          jdbc_url="jdbc:${engine_type}://127.0.0.1:${host_port}/${db_name}"
-          db_url="${engine_type}://127.0.0.1:${host_port}/${db_name}"
+          jdbc_url="jdbc:${engine_type}://127.0.0.1:${host_port}/${enc_db}"
+          db_url="${engine_type}://127.0.0.1:${host_port}/${enc_db}"
           ;;
       esac
 
       case "${fmt,,}" in
         json)
-          printf '{"container":"%s","engine":"%s","host":"127.0.0.1","port":"%s","database":"%s","user":"%s","password":"%s","databaseUrl":"%s","jdbcUrl":"%s"}\n' \
-            "$(_json_escape "${target}")" "$(_json_escape "${engine_type}")" "$(_json_escape "${host_port}")" \
-            "$(_json_escape "${db_name}")" "$(_json_escape "${db_user}")" "$(_json_escape "${db_pass}")" \
-            "$(_json_escape "${db_url}")" "$(_json_escape "${jdbc_url}")"
+          local py_cmd=""
+          command -v python3 >/dev/null 2>&1 && py_cmd="python3" || { command -v python >/dev/null 2>&1 && py_cmd="python"; }
+          if [[ -n "${py_cmd}" ]]; then
+            "${py_cmd}" -c 'import json,sys; keys=("container","engine","host","port","database","user","password","databaseUrl","jdbcUrl"); print(json.dumps(dict(zip(keys, sys.argv[1:]))))' \
+              "${target}" "${engine_type}" "127.0.0.1" "${host_port}" "${db_name}" "${db_user}" "${disp_pass}" "${db_url}" "${jdbc_url}"
+          else
+            printf '{"container":"%s","engine":"%s","host":"127.0.0.1","port":"%s","database":"%s","user":"%s","password":"%s","databaseUrl":"%s","jdbcUrl":"%s"}\n' \
+              "$(_json_escape "${target}")" "$(_json_escape "${engine_type}")" "$(_json_escape "${host_port}")" \
+              "$(_json_escape "${db_name}")" "$(_json_escape "${db_user}")" "$(_json_escape "${disp_pass}")" \
+              "$(_json_escape "${db_url}")" "$(_json_escape "${jdbc_url}")"
+          fi
           ;;
         jdbc)
           printf '%s\n' "${jdbc_url}"
@@ -534,7 +617,7 @@ handle_lifecycle_command() {
           printf "DATABASE_PORT=%s\n" "${host_port}"
           printf "DATABASE_NAME=%s\n" "${db_name}"
           printf "DATABASE_USER=%s\n" "${db_user}"
-          printf "DATABASE_PASSWORD=%s\n" "${db_pass}"
+          printf "DATABASE_PASSWORD=%s\n" "${disp_pass}"
           printf "DATABASE_URL=%s\n" "${db_url}"
           printf "JDBC_URL=%s\n" "${jdbc_url}"
           ;;

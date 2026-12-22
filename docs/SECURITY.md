@@ -36,8 +36,8 @@ SpinDB is primarily deployed on developer workstations, testing environments, an
 - **MSSQL**: Maintained strict CLR execution policies.
 
 ### 2.5 Credential Governance in Git
-- [Database.properties](file:///home/user/work/DatabaseCreator/Database.properties) contains development-only default credentials.
-- [.gitignore](file:///home/user/work/DatabaseCreator/.gitignore) strictly ignores:
+- [Database.properties](../Database.properties) contains development-only default credentials.
+- [.gitignore](../.gitignore) strictly ignores:
   - `Database.properties.local`
   - `*.local.properties`
   - `*.env` (except `.env.example`)

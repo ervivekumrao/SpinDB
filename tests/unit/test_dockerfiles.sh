@@ -52,7 +52,7 @@ test_exposed_ports_match_defaults() {
   grep -q "EXPOSE 8123" "${PROJECT_ROOT}/Database/ClickHouse/Dockerfile"
   grep -q "EXPOSE 26257" "${PROJECT_ROOT}/Database/CockroachDB/Dockerfile"
   grep -q "EXPOSE 8080" "${PROJECT_ROOT}/Database/Snowflake/Dockerfile"
-  grep -q "EXPOSE 8080" "${PROJECT_ROOT}/Database/DuckDB/Dockerfile"
+  grep -q "EXPOSE 8088" "${PROJECT_ROOT}/Database/DuckDB/Dockerfile"
   grep -q "EXPOSE 10000" "${PROJECT_ROOT}/Database/Databricks/Dockerfile"
   return 0
 }

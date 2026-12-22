@@ -13,52 +13,95 @@ _catalog_python() {
   command -v python3 >/dev/null 2>&1 && echo python3 || echo python
 }
 
-normalize_catalog_engine() {
-  "$(_catalog_python)" - "${ENGINE_CATALOG_FILE}" "${1:-}" <<'PY'
+# In-memory cache populated once per shell process to avoid repeated Python spawns.
+_CATALOG_CACHE_READY=0
+_CATALOG_ORDER=()
+declare -gA _CAT_ALIASES=()
+declare -gA _CAT_FIELDS=()
+
+_ensure_catalog_loaded() {
+  if [[ "${_CATALOG_CACHE_READY}" -eq 1 ]]; then
+    return 0
+  fi
+  if [[ ! -f "${ENGINE_CATALOG_FILE}" ]]; then
+    return 1
+  fi
+
+  local py_cmd
+  py_cmd="$(_catalog_python)"
+  local row
+  while IFS=$'\t' read -r kind a b c; do
+    case "${kind}" in
+      E)
+        _CATALOG_ORDER+=("${a}")
+        _CAT_ALIASES["${a}"]="${a}"
+        ;;
+      A)
+        _CAT_ALIASES["${a}"]="${b}"
+        ;;
+      F)
+        _CAT_FIELDS["${a}:${b}"]="${c}"
+        ;;
+    esac
+  done < <("${py_cmd}" - "${ENGINE_CATALOG_FILE}" <<'PY'
 import json
 import sys
 
-catalog_file, requested = sys.argv[1:3]
-with open(catalog_file, "r", encoding="utf-8") as handle:
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
     engines = json.load(handle)["engines"]
 
-requested = requested.lower().strip()
 for canonical, definition in engines.items():
-    if requested == canonical or requested in definition.get("aliases", []):
-        print(canonical)
-        raise SystemExit(0)
-print(requested)
+    cname = canonical.lower().strip()
+    print(f"E\t{cname}\t\t")
+    for alias in definition.get("aliases", []):
+        print(f"A\t{str(alias).lower().strip()}\t{cname}\t")
+    for field, value in definition.items():
+        if value is None:
+            continue
+        if isinstance(value, (dict, list)):
+            out = json.dumps(value)
+        else:
+            out = str(value)
+        print(f"F\t{cname}\t{field}\t{out}")
 PY
+  )
+
+  _CATALOG_CACHE_READY=1
+  return 0
+}
+
+normalize_catalog_engine() {
+  local requested="${1:-}"
+  requested="${requested,,}"
+  requested="${requested#"${requested%%[![:space:]]*}"}"
+  requested="${requested%"${requested##*[![:space:]]}"}"
+
+  if _ensure_catalog_loaded && [[ -n "${_CAT_ALIASES[${requested}]+x}" ]]; then
+    printf '%s\n' "${_CAT_ALIASES[${requested}]}"
+    return 0
+  fi
+  printf '%s\n' "${requested}"
 }
 
 get_catalog_engine_field() {
   local engine
   engine="$(normalize_catalog_engine "$1")"
   local field="${2:-}"
-  "$(_catalog_python)" - "${ENGINE_CATALOG_FILE}" "${engine}" "${field}" <<'PY'
-import json
-import sys
-
-catalog_file, engine, field = sys.argv[1:4]
-with open(catalog_file, "r", encoding="utf-8") as handle:
-    engines = json.load(handle)["engines"]
-value = engines.get(engine, {}).get(field)
-if value is not None:
-    if isinstance(value, (dict, list)):
-        print(json.dumps(value))
-    else:
-        print(value)
-PY
+  if _ensure_catalog_loaded; then
+    local key="${engine}:${field}"
+    if [[ -n "${_CAT_FIELDS[${key}]+x}" ]]; then
+      printf '%s\n' "${_CAT_FIELDS[${key}]}"
+    fi
+    return 0
+  fi
+  return 1
 }
 
 list_catalog_engines() {
-  "$(_catalog_python)" - "${ENGINE_CATALOG_FILE}" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], "r", encoding="utf-8") as handle:
-    engines = json.load(handle)["engines"]
-for engine in engines:
-    print(engine)
-PY
+  if _ensure_catalog_loaded; then
+    local engine
+    for engine in "${_CATALOG_ORDER[@]}"; do
+      printf '%s\n' "${engine}"
+    done
+  fi
 }

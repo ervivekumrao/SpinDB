@@ -158,6 +158,14 @@ run_preflight_check() {
     printf "  %bCore Utilities:%b   %b[MISSING: %s]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${CLR_RED}" "${tool_failures[*]}" "${CLR_RESET}"
   fi
 
+  if command -v python3 >/dev/null 2>&1; then
+    printf "  %bPython 3:%b         %s %b[AVAILABLE]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "$(python3 --version 2>/dev/null || echo 'available')" "${CLR_GREEN}" "${CLR_RESET}"
+  elif command -v python >/dev/null 2>&1; then
+    printf "  %bPython:%b           %s %b[AVAILABLE]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "$(python --version 2>/dev/null || echo 'available')" "${CLR_GREEN}" "${CLR_RESET}"
+  else
+    printf "  %bPython 3:%b         %b[NOT INSTALLED - recommended for catalog, compose, JSON output & Studio]%b\n" "${CLR_BOLD}" "${CLR_RESET}" "${CLR_YELLOW}" "${CLR_RESET}"
+  fi
+
   # Container Engines Checkup
   local podman_operational=false
   local docker_operational=false

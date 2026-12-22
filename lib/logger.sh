@@ -9,15 +9,27 @@
 [[ -n "${_LIB_LOGGER_LOADED:-}" ]] && return 0
 _LIB_LOGGER_LOADED=1
 
-CLR_RESET="\033[0m"
-CLR_BOLD="\033[1m"
-CLR_RED="\033[31m"
-CLR_GREEN="\033[32m"
-CLR_YELLOW="\033[33m"
-CLR_BLUE="\033[34m"
-CLR_CYAN="\033[36m"
-# shellcheck disable=SC2034
-CLR_GRAY="\033[90m"
+if [[ -z "${NO_COLOR:-}" && -t 1 && "${TERM:-dumb}" != "dumb" ]]; then
+  CLR_RESET="\033[0m"
+  CLR_BOLD="\033[1m"
+  CLR_RED="\033[31m"
+  CLR_GREEN="\033[32m"
+  CLR_YELLOW="\033[33m"
+  CLR_BLUE="\033[34m"
+  CLR_CYAN="\033[36m"
+  # shellcheck disable=SC2034
+  CLR_GRAY="\033[90m"
+else
+  CLR_RESET=""
+  CLR_BOLD=""
+  CLR_RED=""
+  CLR_GREEN=""
+  CLR_YELLOW=""
+  CLR_BLUE=""
+  CLR_CYAN=""
+  # shellcheck disable=SC2034
+  CLR_GRAY=""
+fi
 
 log_info() {
   printf "%b==>%b %s\n" "${CLR_BOLD}${CLR_BLUE}" "${CLR_RESET}" "$*"

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
-.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui prune up down postgis timescaledb duckdb
+.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui prune up down mysql mariadb postgres pgvector postgis timescaledb mssql oracle db2 mongodb redis clickhouse cockroach snowflake duckdb databricks
 
 help:
 	@echo "SpinDB (spinctl) - Automation & Orchestration Tasks"
@@ -33,6 +33,7 @@ help:
 	@echo "  timescaledb  Launch TimescaleDB time-series container"
 	@echo "  mssql        Launch SQL Server container"
 	@echo "  oracle       Launch Oracle Free container"
+	@echo "  db2          Launch IBM DB2 container"
 	@echo "  mongodb      Launch MongoDB container"
 	@echo "  redis        Launch Redis cache container"
 	@echo "  clickhouse   Launch ClickHouse analytics container"
@@ -52,6 +53,7 @@ test:
 
 test-unit:
 	@for t in tests/unit/test_*.sh; do chmod +x $$t && ./$$t; done
+	@python3 -m unittest discover -s tests/unit -p "test_*.py" -v
 
 test-smoke:
 	@chmod +x tests/smoke_test.sh && ./tests/smoke_test.sh
@@ -89,6 +91,9 @@ mssql:
 oracle:
 	@./bin/spinctl -t oracle -p 1521 -n local-oracle
 
+db2:
+	@./bin/spinctl -t db2 -p 50000 -n local-db2
+
 mongodb:
 	@./bin/spinctl -t mongodb -p 27017 -n local-mongodb
 
@@ -105,7 +110,7 @@ snowflake:
 	@./bin/spinctl -t snowflake -p 8080 -n local-snowflake
 
 duckdb:
-	@./bin/spinctl -t duckdb -p 8080 -n local-duckdb
+	@./bin/spinctl -t duckdb -p 8088 -n local-duckdb
 
 databricks:
 	@./bin/spinctl -t databricks -p 10000 -n local-databricks
