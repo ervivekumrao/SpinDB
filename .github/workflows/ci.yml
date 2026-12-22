@@ -38,7 +38,7 @@ jobs:
           done < <(find . -name "*.sh" -not -path "*/.git/*" -not -path "*/build*")
 
       - name: Validate Python syntax (Web Studio)
-        run: python3 -m py_compile studio/server.py
+        run: python3 -m py_compile studio/*.py tests/unit/*.py
 
       - name: Validate engine catalog and manifests
         run: |
@@ -92,6 +92,24 @@ jobs:
       - name: Run unit tests
         run: make test-unit
 
+      - name: Run Studio Python unit tests
+        run: python3 -m unittest discover -s tests/unit -p "test_*.py" -v
+
+      - name: Validate Web Studio JavaScript syntax
+        run: |
+          node --check studio/static/studio.js
+          python3 - <<'PY'
+          import pathlib, re
+          html_text = pathlib.Path("studio/static/studio.html").read_text(encoding="utf-8")
+          scripts = [s for s in re.findall(r"<script[^>]*>(.*?)</script>", html_text, re.S) if s.strip()]
+          if scripts:
+              pathlib.Path("/tmp/spindb_studio_check.js").write_text("\n".join(scripts), encoding="utf-8")
+          PY
+          if [ -f /tmp/spindb_studio_check.js ]; then
+            node --check /tmp/spindb_studio_check.js
+            rm -f /tmp/spindb_studio_check.js
+          fi
+
       - name: Run smoke tests
         run: make test-smoke
 
@@ -103,6 +121,8 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [podman, docker]
+    env:
+      SPINDB_TEST_ENGINE: ${{ matrix.runtime }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

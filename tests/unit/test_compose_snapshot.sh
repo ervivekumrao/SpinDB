@@ -96,11 +96,64 @@ EOF
   rm -f "${tmp_stack}"
 }
 
+test_compose_json_special_delimiters_and_order() {
+  local tmp_stack
+  tmp_stack="$(mktemp --suffix=.yaml)"
+  cat > "${tmp_stack}" <<'EOF'
+network: special-net
+services:
+  appdb:
+    engine: mssql
+    depends_on:
+      - cache
+    environment:
+      JDBC_URL: "jdbc:sqlserver://host;databaseName=app"
+      PIPE_VAL: "a|b|c"
+  cache:
+    engine: redis
+EOF
+  local raw_json ordered_json
+  raw_json="$(_parse_spindb_stack_json "${tmp_stack}")"
+  ordered_json="$(_resolve_stack_order_json "${raw_json}")"
+  assert_contains "${ordered_json}" "jdbc:sqlserver://host;databaseName=app" "JSON parser corrupted semicolon in env value"
+  assert_contains "${ordered_json}" "a|b|c" "JSON parser corrupted pipe in env value"
+
+  local first_svc
+  first_svc="$(printf '%s' "${ordered_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"][0]["name"])')"
+  assert_equals "cache" "${first_svc}" "Expected dependency 'cache' to be ordered before 'appdb'"
+  rm -f "${tmp_stack}"
+}
+
+test_compose_validate_rejects_circular_deps() {
+  local tmp_stack
+  tmp_stack="$(mktemp --suffix=.yaml)"
+  cat > "${tmp_stack}" <<'EOF'
+services:
+  a:
+    engine: postgres
+    depends_on:
+      - b
+  b:
+    engine: redis
+    depends_on:
+      - a
+EOF
+  if compose_validate "${tmp_stack}" >/dev/null 2>&1; then
+    rm -f "${tmp_stack}"
+    printf "Expected circular depends_on to fail validation\n" >&2
+    return 1
+  fi
+  rm -f "${tmp_stack}"
+  return 0
+}
+
 run_test "Parse examples/spindb.yaml stack definition into TSV" test_sample_spindb_yaml_parses
 run_test "Resolve explicit spindb.yaml compose file" test_find_compose_file_explicit
 run_test "Snapshot directory resolution and name sanitization" test_snapshot_dir_and_name_sanitization
 run_test "Snapshot listing handles empty snapshot directory cleanly" test_snapshot_list_on_empty_dir
 run_test "Parse nested compose dependencies, environment, and init directory" test_nested_compose_features_parse
 run_test "Parse JSON stack manifests" test_json_stack_parser
+run_test "Preserve semicolons and pipes in JSON compose env values and resolve order" test_compose_json_special_delimiters_and_order
+run_test "Reject circular depends_on in compose_validate" test_compose_validate_rejects_circular_deps
 
 test_suite_end

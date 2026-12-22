@@ -49,337 +49,48 @@ STUDIO_AUDIT_LOG = os.environ.get("SPINDB_STUDIO_AUDIT_LOG", "")
 # Per-process CSRF/Origin token injected into studio.html (overridable via env)
 STUDIO_AUTH_TOKEN = os.environ.get("SPINDB_STUDIO_TOKEN") or secrets.token_hex(24)
 
-_SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
-_SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-_SAFE_VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_ALLOWED_DRIVER_HOSTS = {"repo1.maven.org", "jdbc.postgresql.org", "repo.maven.apache.org"}
-_STUDIO_CSP = (
-    "default-src 'self'; "
-    "img-src 'self' data:; "
-    "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; "
-    "object-src 'none'; "
-    "base-uri 'self'; "
-    "frame-ancestors 'none'"
-)
-
-
-def _validate_sql_ident(value, label="identifier"):
-    if not value or not isinstance(value, str) or len(value) > 128 or not _SAFE_SQL_IDENT_RE.match(value):
-        raise ValueError(f"Invalid SQL {label}: '{value}'")
-    return value
-
-
-def _validate_container_name(value):
-    if not value or not isinstance(value, str) or not _SAFE_CONTAINER_NAME_RE.match(value):
-        raise ValueError("Invalid container name.")
-    return value
-
-
-def _validate_version_tag(value):
-    if not value or not isinstance(value, str) or not _SAFE_VERSION_TAG_RE.match(value):
-        raise ValueError("Invalid version tag.")
-    return value
-
-
-def _validate_port(value):
-    if value is None or value == "":
-        return ""
-    s = str(value).strip()
-    if not s.isdigit():
-        raise ValueError("Port must be a numeric value between 1 and 65535.")
-    num = int(s)
-    if num < 1 or num > 65535:
-        raise ValueError("Port must be between 1 and 65535.")
-    return str(num)
-
-
-def _sanitize_header_filename(value, fallback="spindb_dump.sql"):
-    cleaned = _SAFE_FILENAME_RE.sub("_", str(value or "")).strip("._")
-    return cleaned[:128] if cleaned else fallback
-
-
-def _json_for_script(value):
-    """Serializes JSON safely for embedding inside an HTML <script> element."""
-    raw = json.dumps(value)
-    return (
-        raw.replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
+try:
+    from .security import (
+        _ALLOWED_DRIVER_HOSTS,
+        _SAFE_CONTAINER_NAME_RE,
+        _SAFE_FILENAME_RE,
+        _SAFE_SQL_IDENT_RE,
+        _SAFE_VERSION_TAG_RE,
+        _STUDIO_CSP,
+        _is_allowed_origin,
+        _json_for_script,
+        _redact_container,
+        _redact_jdbc_url,
+        _sanitize_header_filename,
+        _sql_escape_str,
+        _validate_container_name,
+        _validate_port,
+        _validate_sql_ident,
+        _validate_version_tag,
+        detect_destructive_sql,
     )
-
-
-def _redact_jdbc_url(url, password):
-    if not url:
-        return url
-    if password:
-        return url.replace(f":{password}@", ":***@").replace(f"password={password}", "password=***")
-    return url
-
-
-def _redact_container(container):
-    """Returns a copy of container metadata without plaintext credentials."""
-    copy = dict(container)
-    pw = copy.get("password", "")
-    copy["hasPassword"] = bool(pw)
-    copy["password"] = ""
-    copy["jdbcUrl"] = _redact_jdbc_url(copy.get("jdbcUrl", ""), pw)
-    return copy
-
-
-def _sql_escape_str(value):
-    if value is None:
-        return "NULL"
-    s = str(value).replace("\x00", "").replace("'", "''")
-    return f"'{s}'"
-
-
-def _is_allowed_origin(origin, server_port):
-    if not origin:
-        return True
-    try:
-        parsed = urllib.parse.urlparse(origin)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-            return False
-        if parsed.port is not None and server_port and parsed.port != server_port:
-            return False
-        return True
-    except Exception:
-        return False
-
-# Supported Driver Catalog with official Maven and portal download locations
-DRIVER_CATALOG = {
-    "postgres": {
-        "engine": "postgres",
-        "displayName": "PostgreSQL",
-        "driverClass": "org.postgresql.Driver",
-        "fileName": "postgresql-42.7.3.jar",
-        "version": "42.7.3",
-        "mavenCoords": "org.postgresql:postgresql:42.7.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
-        "portalUrl": "https://jdbc.postgresql.org/download/",
-        "defaultPort": 5432,
-        "defaultDb": "pgdb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
-    },
-    "pgvector": {
-        "engine": "pgvector",
-        "displayName": "PostgreSQL (pgvector)",
-        "driverClass": "org.postgresql.Driver",
-        "fileName": "postgresql-42.7.3.jar",
-        "version": "42.7.3",
-        "mavenCoords": "org.postgresql:postgresql:42.7.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
-        "portalUrl": "https://jdbc.postgresql.org/download/",
-        "defaultPort": 5432,
-        "defaultDb": "vectordb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
-    },
-    "mysql": {
-        "engine": "mysql",
-        "displayName": "MySQL",
-        "driverClass": "com.mysql.cj.jdbc.Driver",
-        "fileName": "mysql-connector-j-8.4.0.jar",
-        "version": "8.4.0",
-        "mavenCoords": "com.mysql:mysql-connector-j:8.4.0",
-        "downloadUrl": "https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar",
-        "portalUrl": "https://dev.mysql.com/downloads/connector/j/",
-        "defaultPort": 3306,
-        "defaultDb": "userdata",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:mysql://HOST:PORT/DBNAME?allowPublicKeyRetrieval=true&useSSL=false",
-    },
-    "mariadb": {
-        "engine": "mariadb",
-        "displayName": "MariaDB",
-        "driverClass": "org.mariadb.jdbc.Driver",
-        "fileName": "mariadb-java-client-3.4.0.jar",
-        "version": "3.4.0",
-        "mavenCoords": "org.mariadb.jdbc:mariadb-java-client:3.4.0",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.4.0/mariadb-java-client-3.4.0.jar",
-        "portalUrl": "https://mariadb.com/downloads/connectors/connectors-data-access/java-connector/",
-        "defaultPort": 3306,
-        "defaultDb": "userdata",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:mariadb://HOST:PORT/DBNAME",
-    },
-    "mssql": {
-        "engine": "mssql",
-        "displayName": "Microsoft SQL Server",
-        "driverClass": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
-        "fileName": "mssql-jdbc-12.6.2.jre11.jar",
-        "version": "12.6.2",
-        "mavenCoords": "com.microsoft.sqlserver:mssql-jdbc:12.6.2.jre11",
-        "downloadUrl": "https://repo1.maven.org/maven2/com/microsoft/sqlserver/mssql-jdbc/12.6.2.jre11/mssql-jdbc-12.6.2.jre11.jar",
-        "portalUrl": "https://learn.microsoft.com/en-us/sql/connect/jdbc/download-microsoft-jdbc-driver-for-sql-server",
-        "defaultPort": 1433,
-        "defaultDb": "mssql",
-        "defaultUser": "sa",
-        "defaultUrlTemplate": "jdbc:sqlserver://HOST:PORT;databaseName=DBNAME;selectMethod=cursor;sendStringParametersAsUnicode=false;datetimeParameterType=datetime;trustServerCertificate=true;",
-    },
-    "oracle": {
-        "engine": "oracle",
-        "displayName": "Oracle Database Free",
-        "driverClass": "oracle.jdbc.OracleDriver",
-        "fileName": "ojdbc11-23.4.0.24.05.jar",
-        "version": "23.4.0.24.05",
-        "mavenCoords": "com.oracle.database.jdbc:ojdbc11:23.4.0.24.05",
-        "downloadUrl": "https://repo1.maven.org/maven2/com/oracle/database/jdbc/ojdbc11/23.4.0.24.05/ojdbc11-23.4.0.24.05.jar",
-        "portalUrl": "https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html",
-        "defaultPort": 1521,
-        "defaultDb": "oracledb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:oracle:thin:@//HOST:PORT/DBNAME",
-    },
-    "db2": {
-        "engine": "db2",
-        "displayName": "IBM DB2",
-        "driverClass": "com.ibm.db2.jcc.DB2Driver",
-        "fileName": "jcc-11.5.9.0.jar",
-        "version": "11.5.9.0",
-        "mavenCoords": "com.ibm.db2:jcc:11.5.9.0",
-        "downloadUrl": "https://repo1.maven.org/maven2/com/ibm/db2/jcc/11.5.9.0/jcc-11.5.9.0.jar",
-        "portalUrl": "https://www.ibm.com/support/pages/db2-jdbc-driver-versions-and-downloads",
-        "defaultPort": 50000,
-        "defaultDb": "ibmdb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:db2://HOST:PORT/DBNAME",
-    },
-    "clickhouse": {
-        "engine": "clickhouse",
-        "displayName": "ClickHouse Analytics",
-        "driverClass": "com.clickhouse.jdbc.ClickHouseDriver",
-        "fileName": "clickhouse-jdbc-0.6.3-all.jar",
-        "version": "0.6.3",
-        "mavenCoords": "com.clickhouse:clickhouse-jdbc:0.6.3:all",
-        "downloadUrl": "https://repo1.maven.org/maven2/com/clickhouse/clickhouse-jdbc/0.6.3/clickhouse-jdbc-0.6.3-all.jar",
-        "portalUrl": "https://github.com/ClickHouse/clickhouse-java/releases",
-        "defaultPort": 8123,
-        "defaultDb": "userdata",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:ch://HOST:PORT/DBNAME",
-    },
-    "cockroach": {
-        "engine": "cockroach",
-        "displayName": "CockroachDB Distributed SQL",
-        "driverClass": "org.postgresql.Driver",
-        "fileName": "postgresql-42.7.3.jar",
-        "version": "42.7.3",
-        "mavenCoords": "org.postgresql:postgresql:42.7.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
-        "portalUrl": "https://jdbc.postgresql.org/download/",
-        "defaultPort": 26257,
-        "defaultDb": "userdata",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME?sslmode=disable",
-    },
-    "mongodb": {
-        "engine": "mongodb",
-        "displayName": "MongoDB NoSQL Document",
-        "driverClass": "mongodb.jdbc.MongoDriver",
-        "fileName": "mongodb-jdbc-5.0.0.jar",
-        "version": "5.0.0",
-        "mavenCoords": "org.mongodb:mongodb-jdbc:5.0.0",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/mongodb/mongodb-jdbc/5.0.0/mongodb-jdbc-5.0.0.jar",
-        "portalUrl": "https://github.com/mongodb/mongo-jdbc-driver/releases",
-        "defaultPort": 27017,
-        "defaultDb": "mgdb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:mongodb://USER_ID:USER_PASSWORD@HOST:PORT/DBNAME?authSource=admin",
-    },
-    "snowflake": {
-        "engine": "snowflake",
-        "displayName": "Snowflake Emulator (DuckDB)",
-        "driverClass": "net.snowflake.client.jdbc.SnowflakeDriver",
-        "fileName": "snowflake-jdbc-3.16.0.jar",
-        "version": "3.16.0",
-        "mavenCoords": "net.snowflake:snowflake-jdbc:3.16.0",
-        "downloadUrl": "https://repo1.maven.org/maven2/net/snowflake/snowflake-jdbc/3.16.0/snowflake-jdbc-3.16.0.jar",
-        "portalUrl": "https://developers.snowflake.com/drivers/jdbc/",
-        "defaultPort": 8080,
-        "defaultDb": "USERDATA",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:snowflake://HOST:PORT/?db=DBNAME&schema=PUBLIC&warehouse=COMPUTE_WH&ssl=off",
-    },
-    "databricks": {
-        "engine": "databricks",
-        "displayName": "Databricks Spark & Delta",
-        "driverClass": "org.apache.hive.jdbc.HiveDriver",
-        "fileName": "hive-jdbc-3.1.3-standalone.jar",
-        "version": "3.1.3",
-        "mavenCoords": "org.apache.hive:hive-jdbc:3.1.3:standalone",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/apache/hive/hive-jdbc/3.1.3/hive-jdbc-3.1.3-standalone.jar",
-        "portalUrl": "https://www.databricks.com/spark/jdbc-drivers-download",
-        "defaultPort": 10000,
-        "defaultDb": "userdata",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:hive2://HOST:PORT/DBNAME;auth=noSasl",
-    },
-    "redis": {
-        "engine": "redis",
-        "displayName": "Redis / Valkey Cache",
-        "driverClass": "redis.clients.jedis.UnifiedJedis",
-        "fileName": "jedis-5.1.2.jar",
-        "version": "5.1.2",
-        "mavenCoords": "redis.clients:jedis:5.1.2",
-        "downloadUrl": "https://repo1.maven.org/maven2/redis/clients/jedis/5.1.2/jedis-5.1.2.jar",
-        "portalUrl": "https://github.com/redis/jedis",
-        "defaultPort": 6379,
-        "defaultDb": "0",
-        "defaultUser": "default",
-        "defaultUrlTemplate": "redis://:USER_PASSWORD@HOST:PORT/0",
-    },
-    "postgis": {
-        "engine": "postgis",
-        "displayName": "PostGIS Spatial (PostgreSQL)",
-        "driverClass": "org.postgresql.Driver",
-        "fileName": "postgresql-42.7.3.jar",
-        "version": "42.7.3",
-        "mavenCoords": "org.postgresql:postgresql:42.7.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
-        "portalUrl": "https://jdbc.postgresql.org/download/",
-        "defaultPort": 5432,
-        "defaultDb": "gisdb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
-    },
-    "timescaledb": {
-        "engine": "timescaledb",
-        "displayName": "TimescaleDB Time-Series",
-        "driverClass": "org.postgresql.Driver",
-        "fileName": "postgresql-42.7.3.jar",
-        "version": "42.7.3",
-        "mavenCoords": "org.postgresql:postgresql:42.7.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar",
-        "portalUrl": "https://jdbc.postgresql.org/download/",
-        "defaultPort": 5432,
-        "defaultDb": "tsdb",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:postgresql://HOST:PORT/DBNAME",
-    },
-    "duckdb": {
-        "engine": "duckdb",
-        "displayName": "DuckDB Analytical Engine",
-        "driverClass": "org.duckdb.DuckDBDriver",
-        "fileName": "duckdb_jdbc-1.1.3.jar",
-        "version": "1.1.3",
-        "mavenCoords": "org.duckdb:duckdb_jdbc:1.1.3",
-        "downloadUrl": "https://repo1.maven.org/maven2/org/duckdb/duckdb_jdbc/1.1.3/duckdb_jdbc-1.1.3.jar",
-        "portalUrl": "https://duckdb.org/docs/api/java",
-        "defaultPort": 8080,
-        "defaultDb": "USERDATA",
-        "defaultUser": "userid",
-        "defaultUrlTemplate": "jdbc:snowflake://HOST:PORT/?db=DBNAME&schema=PUBLIC&warehouse=COMPUTE_WH&ssl=off",
-    },
-}
+    from .driver_catalog import DRIVER_CATALOG
+except ImportError:
+    from security import (
+        _ALLOWED_DRIVER_HOSTS,
+        _SAFE_CONTAINER_NAME_RE,
+        _SAFE_FILENAME_RE,
+        _SAFE_SQL_IDENT_RE,
+        _SAFE_VERSION_TAG_RE,
+        _STUDIO_CSP,
+        _is_allowed_origin,
+        _json_for_script,
+        _redact_container,
+        _redact_jdbc_url,
+        _sanitize_header_filename,
+        _sql_escape_str,
+        _validate_container_name,
+        _validate_port,
+        _validate_sql_ident,
+        _validate_version_tag,
+        detect_destructive_sql,
+    )
+    from driver_catalog import DRIVER_CATALOG
 
 
 def load_properties():
@@ -468,8 +179,27 @@ def inspect_container_environment(runtime, container_name):
         return {}
 
 
-def get_running_containers(engine=None):
+CONTAINERS_CACHE_TTL_SEC = 2.0
+_CONTAINERS_CACHE_LOCK = threading.RLock()
+_CONTAINERS_CACHE = {}  # key: engine or "all" -> (timestamp, list_of_dicts)
+
+
+def invalidate_containers_cache():
+    """Clears the short-lived container discovery cache."""
+    with _CONTAINERS_CACHE_LOCK:
+        _CONTAINERS_CACHE.clear()
+
+
+def get_running_containers(engine=None, force_refresh=False):
     """Discovers all SpinDB containers and general database containers across available runtimes."""
+    cache_key = engine if engine in ("docker", "podman") else "all"
+    now = time.monotonic()
+    if not force_refresh:
+        with _CONTAINERS_CACHE_LOCK:
+            cached = _CONTAINERS_CACHE.get(cache_key)
+            if cached and (now - cached[0]) < CONTAINERS_CACHE_TTL_SEC:
+                return [dict(item) for item in cached[1]]
+
     containers = []
     seen_ids = set()
     props = load_properties()
@@ -641,11 +371,15 @@ def get_running_containers(engine=None):
         except Exception as e:
             sys.stderr.write(f"[WARN] Error discovering containers on {runtime}: {e}\n")
 
+    with _CONTAINERS_CACHE_LOCK:
+        _CONTAINERS_CACHE[cache_key] = (time.monotonic(), [dict(item) for item in containers])
+
     return containers
 
 
 # Active container spin tracking registry
 ACTIVE_SPIN_JOBS = {}
+ACTIVE_SPIN_PROCS = {}
 SPIN_JOBS_LOCK = threading.RLock()
 
 
@@ -893,10 +627,18 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
 
         elif engine_name == "mongodb":
             dbname = database if database else "mgdb"
-            cmd = [container_engine, "exec", container_name, "mongosh", "--quiet"]
             if user and password:
-                cmd.extend(["-u", user, "-p", password, "--authenticationDatabase", "admin"])
-            cmd.extend([dbname, "--eval", query])
+                cmd = [
+                    container_engine, "exec",
+                    "-e", f"MONGO_Q_USER={user}",
+                    "-e", f"MONGO_Q_PASS={password}",
+                    "-e", f"MONGO_Q_DB={dbname}",
+                    "-e", f"MONGO_Q_QUERY={query}",
+                    container_name, "sh", "-c",
+                    'exec mongosh --quiet --username "$MONGO_Q_USER" --password "$MONGO_Q_PASS" --authenticationDatabase admin "$MONGO_Q_DB" --eval "$MONGO_Q_QUERY"',
+                ]
+            else:
+                cmd = [container_engine, "exec", container_name, "mongosh", "--quiet", dbname, "--eval", query]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
             if res.returncode != 0:
                 # If authenticated run failed, attempt fallback without auth args
@@ -914,15 +656,21 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
 
         elif engine_name == "oracle":
             dbname = database if database else "oracledb"
-            connect_str = f"{user}/{password}@localhost:1521/{dbname}"
-            sql_script = f"SET PAGESIZE 5000\nSET FEEDBACK OFF\nSET HEADING ON\nSET MARKUP CSV ON\n{query.rstrip(';')};\nEXIT;\n"
-            cmd = [container_engine, "exec", "-i", container_name, "sqlplus", "-s", connect_str]
+            safe_pw = str(password).replace('"', '""')
+            sql_script = (
+                f'CONNECT {user}/"{safe_pw}"@localhost:1521/{dbname}\n'
+                f"SET PAGESIZE 5000\nSET FEEDBACK OFF\nSET HEADING ON\nSET MARKUP CSV ON\n{query.rstrip(';')};\nEXIT;\n"
+            )
+            cmd = [container_engine, "exec", "-i", container_name, "sqlplus", "-s", "/nolog"]
             res = subprocess.run(cmd, input=sql_script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=25)
             if res.returncode != 0 or not res.stdout.strip():
-                admin_pass = password or "0raclePa55w0rd"
-                admin_connect_str = f"admin/{admin_pass}@localhost:1521/{dbname}"
-                cmd2 = [container_engine, "exec", "-i", container_name, "sqlplus", "-s", admin_connect_str]
-                res2 = subprocess.run(cmd2, input=sql_script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=25)
+                admin_pass = str(password or "0raclePa55w0rd").replace('"', '""')
+                admin_sql_script = (
+                    f'CONNECT admin/"{admin_pass}"@localhost:1521/{dbname}\n'
+                    f"SET PAGESIZE 5000\nSET FEEDBACK OFF\nSET HEADING ON\nSET MARKUP CSV ON\n{query.rstrip(';')};\nEXIT;\n"
+                )
+                cmd2 = [container_engine, "exec", "-i", container_name, "sqlplus", "-s", "/nolog"]
+                res2 = subprocess.run(cmd2, input=admin_sql_script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=25)
                 if res2.returncode == 0 and res2.stdout.strip():
                     res = res2
                 elif res.returncode != 0:
@@ -941,6 +689,31 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
             else:
                 columns = ["Result"]
                 rows = [["Query executed successfully."]]
+
+        elif engine_name == "duckdb":
+            host = (db_info.get("host") if db_info else None) or "127.0.0.1"
+            port = (db_info.get("port") if db_info else None) or "8088"
+            url = f"http://{host}:{port}/query"
+            req_body = json.dumps({"query": query}).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=req_body,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as err:
+                try:
+                    err_data = json.loads(err.read().decode("utf-8"))
+                    return {"status": "error", "message": err_data.get("message", str(err))}
+                except Exception:
+                    return {"status": "error", "message": str(err)}
+            if data.get("status") != "ok":
+                return {"status": "error", "message": data.get("message", "DuckDB query failed.")}
+            columns = data.get("columns", ["Result"])
+            rows = data.get("rows", [])
 
         else:
             return {"status": "error", "message": f"Query execution for '{engine_name}' is not supported yet."}
@@ -1090,13 +863,23 @@ def get_table_structure(engine_name, container_name, schema_name, table_name, db
                     return str(row[idx]) if idx < len(row) and row[idx] is not None else default
                 return str(row[fallback_idx]) if fallback_idx < len(row) and row[fallback_idx] is not None else default
 
-            columns.append({
-                "column_name": get_val("column_name", 0),
-                "data_type": get_val("data_type", 1),
-                "is_nullable": get_val("is_nullable", 2),
-                "column_default": get_val("column_default", 3),
-                "is_primary": get_val("is_primary", 4, "NO"),
-            })
+            if engine_name == "clickhouse":
+                ch_type = get_val("type", 1)
+                columns.append({
+                    "column_name": get_val("name", 0),
+                    "data_type": ch_type,
+                    "is_nullable": "YES" if "nullable(" in ch_type.lower() else "NO",
+                    "column_default": get_val("default_expression", 3),
+                    "is_primary": "NO",
+                })
+            else:
+                columns.append({
+                    "column_name": get_val("column_name", 0),
+                    "data_type": get_val("data_type", 1),
+                    "is_nullable": get_val("is_nullable", 2),
+                    "column_default": get_val("column_default", 3),
+                    "is_primary": get_val("is_primary", 4, "NO"),
+                })
     return columns
 
 
@@ -1243,7 +1026,7 @@ def seed_mock_data(engine_name, container_name, schema_name, table_name, count=1
             elif any(t in dtype for t in ("date", "time", "timestamp")):
                 row_vals.append(f"'2026-0{(i % 9) + 1}-{(i % 27) + 1:02d} 10:00:00'")
             else:
-                row_vals.append(f"'{cname.title()} Record {i}'")
+                row_vals.append(_sql_escape_str(f"{cname.title()} Record {i}"))
 
         rows_values.append(f"({', '.join(row_vals)})")
 
@@ -1584,7 +1367,17 @@ def import_table_data(engine_name, container_name, schema_name, table_name, fmt,
     if len(records) > 500:
         return {"status": "error", "message": "Maximum 500 rows per import batch."}
 
-    cols = list(records[0].keys())
+    cols = []
+    seen_cols = set()
+    for rec in records:
+        if not isinstance(rec, dict):
+            return {"status": "error", "message": "Each record must be a key-value object."}
+        for k in rec.keys():
+            if k not in seen_cols:
+                seen_cols.add(k)
+                cols.append(k)
+    if not cols:
+        return {"status": "error", "message": "Import records contain no columns."}
     try:
         for c in cols:
             _validate_sql_ident(c, "column")
@@ -1725,6 +1518,29 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query_params = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/static/"):
+            asset_name = path[len("/static/"):]
+            static_types = {
+                "styles.css": "text/css; charset=utf-8",
+                "studio.js": "application/javascript; charset=utf-8",
+            }
+            content_type = static_types.get(asset_name)
+            asset_path = SCRIPT_DIR / "static" / asset_name
+            if not content_type or not asset_path.is_file():
+                self.send_response(404)
+                self._apply_security_headers()
+                self.end_headers()
+                return
+            body = asset_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self._apply_security_headers()
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         if path in ("/", "/index.html"):
             containers = [_redact_container(c) for c in get_running_containers()]
@@ -1950,6 +1766,14 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             cname = payload.get("container", "")
             engine = payload.get("engine", "postgres")
             query = payload.get("query", "")
+            if payload.get("readOnly"):
+                is_destructive, reason = detect_destructive_sql(query)
+                if is_destructive:
+                    self.send_json(
+                        {"status": "error", "message": f"Blocked by Read-Only Safe Mode: {reason}"},
+                        status_code=403,
+                    )
+                    return
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == cname), None)
 
@@ -2096,6 +1920,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             with SPIN_JOBS_LOCK:
                 if job_id and job_id in ACTIVE_SPIN_JOBS:
                     del ACTIVE_SPIN_JOBS[job_id]
+            invalidate_containers_cache()
             self.send_json({"status": "ok"})
             return
 
@@ -2173,6 +1998,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                     )
                     with SPIN_JOBS_LOCK:
                         job_record["pid"] = proc.pid
+                        ACTIVE_SPIN_PROCS[job_id] = proc
 
                     for raw_line in iter(proc.stdout.readline, ''):
                         clean_line = ANSI_ESCAPE.sub('', raw_line).strip()
@@ -2197,6 +2023,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                     proc.stdout.close()
                     rc = proc.wait()
                     with SPIN_JOBS_LOCK:
+                        ACTIVE_SPIN_PROCS.pop(job_id, None)
                         if rc == 0:
                             job_record["status"] = "ready"
                             job_record["lastLog"] = "Database container successfully started and healthy."
@@ -2204,8 +2031,10 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                             job_record["status"] = "failed"
                             err_candidates = [l for l in job_record["logs"] if "error" in l.lower() or "fail" in l.lower()]
                             job_record["error"] = err_candidates[-1] if err_candidates else (job_record["logs"][-1] if job_record["logs"] else f"Exited with code {rc}")
+                    invalidate_containers_cache()
                 except Exception as ex:
                     with SPIN_JOBS_LOCK:
+                        ACTIVE_SPIN_PROCS.pop(job_id, None)
                         job_record["status"] = "failed"
                         job_record["error"] = str(ex)
 
@@ -2239,6 +2068,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             if action in ("start", "stop", "restart") and name:
                 try:
                     res = subprocess.run([c_engine, action, "--", name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                    invalidate_containers_cache()
                     write_studio_audit("container_action", {
                         "container": name,
                         "action": action,
@@ -2308,6 +2138,20 @@ def run_studio_server(port=8080, target_container=None, auto_open=False):
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n[INFO] Stopping SpinDB Web Studio server...")
+    finally:
+        with SPIN_JOBS_LOCK:
+            active_procs = list(ACTIVE_SPIN_PROCS.values())
+            ACTIVE_SPIN_PROCS.clear()
+        for proc in active_procs:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         httpd.server_close()
 
 

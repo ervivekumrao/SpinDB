@@ -74,7 +74,7 @@ flowchart TD
 - **Hierarchical Precedence**:
   1. Command-line flags (`-p`, `-n`, `-t`, etc.)
   2. Local environment override files (`Database.properties.local` or `config/database.env`)
-  3. Version-controlled defaults ([Database.properties](file:///home/user/work/DatabaseCreator/Database.properties))
+  3. Version-controlled defaults ([Database.properties](../Database.properties))
 
 ### 2.4 Health Probing & Native OCI Health Monitoring (`lib/health.sh`)
 - **Native OCI Health Probe Injection**: Dynamically injects port-aware `--health-cmd`, `--health-interval`, and `--health-start-period` flags at runtime, allowing containers to report accurate OCI lifecycle health states (`starting`, `healthy`, `unhealthy`).

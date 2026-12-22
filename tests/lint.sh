@@ -20,17 +20,27 @@ while IFS= read -r script; do
   fi
 done < <(find "${PROJECT_ROOT}" \( -name "*.sh" -o -path "${PROJECT_ROOT}/bin/spinctl" \) -not -path "*/build*")
 
-if command -v python3 >/dev/null 2>&1 && [[ -f "${PROJECT_ROOT}/studio/server.py" ]]; then
+if command -v python3 >/dev/null 2>&1 && [[ -d "${PROJECT_ROOT}/studio" ]]; then
   echo "==> Running Python syntax check..."
-  if ! python3 -m py_compile "${PROJECT_ROOT}/studio/server.py"; then
-    echo "[FAIL] Python syntax error in studio/server.py"
+  while IFS= read -r pyfile; do
+    if ! python3 -m py_compile "${pyfile}"; then
+      echo "[FAIL] Python syntax error in ${pyfile}"
+      failed=1
+    fi
+  done < <(find "${PROJECT_ROOT}/studio" "${PROJECT_ROOT}/tests" -name "*.py" -not -path "*/__pycache__/*" 2>/dev/null)
+fi
+
+if command -v node >/dev/null 2>&1 && [[ -f "${PROJECT_ROOT}/studio/static/studio.js" ]]; then
+  echo "==> Running JavaScript syntax check..."
+  if ! node --check "${PROJECT_ROOT}/studio/static/studio.js"; then
+    echo "[FAIL] JavaScript syntax error in studio/static/studio.js"
     failed=1
   fi
 fi
 
 if command -v shellcheck >/dev/null 2>&1; then
   echo "==> Running Shellcheck..."
-  shellcheck -e SC1091 "${PROJECT_ROOT}"/bin/spinctl "${PROJECT_ROOT}"/lib/*.sh || failed=1
+  shellcheck -e SC1091 "${PROJECT_ROOT}"/bin/spinctl "${PROJECT_ROOT}"/lib/*.sh "${PROJECT_ROOT}"/tests/*.sh "${PROJECT_ROOT}"/tests/unit/*.sh "${PROJECT_ROOT}"/Database/*/*.sh || failed=1
 else
   echo "[INFO] shellcheck not installed, skipping advanced linting."
 fi

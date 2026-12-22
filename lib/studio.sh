@@ -22,10 +22,18 @@ launch_studio() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -p|--port)
+        if [[ $# -lt 2 ]]; then
+          log_error "Missing port number after $1"
+          exit 1
+        fi
         port="$2"
         shift 2
         ;;
       -n|--target|--container)
+        if [[ $# -lt 2 ]]; then
+          log_error "Missing container name after $1"
+          exit 1
+        fi
         target="$2"
         shift 2
         ;;

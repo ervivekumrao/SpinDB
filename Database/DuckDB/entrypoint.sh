@@ -3,4 +3,4 @@
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 set -e
 
-exec /app/snowflake-emulator -port 8080 "$@"
+exec python3 /app/duckdb_server.py "$@"

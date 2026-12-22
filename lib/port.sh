@@ -10,7 +10,7 @@ _LIB_PORT_LOADED=1
 
 normalize_engine_name() {
   local engine="${1,,}"
-  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]] && command -v normalize_catalog_engine >/dev/null 2>&1; then
     engine="$(normalize_catalog_engine "${engine}")"
   fi
   case "${engine}" in
@@ -36,7 +36,7 @@ normalize_engine_name() {
 
 get_default_port_for_engine() {
   local engine="${1,,}"
-  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]] && command -v normalize_catalog_engine >/dev/null 2>&1 && command -v get_catalog_engine_field >/dev/null 2>&1; then
     engine="$(normalize_catalog_engine "${engine}")"
     local catalog_port
     catalog_port="$(get_catalog_engine_field "${engine}" "defaultPort")"
@@ -57,14 +57,14 @@ get_default_port_for_engine() {
     snowflake) echo 8080 ;;
     db2|ibmdb2) echo 50000 ;;
     databricks|spark-delta|delta-lake) echo 10000 ;;
-    duckdb) echo 8080 ;;
+    duckdb) echo 8088 ;;
     *) echo 3306 ;;
   esac
 }
 
 get_secondary_port_for_engine() {
   local engine="${1,,}"
-  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]]; then
+  if [[ -f "${ENGINE_CATALOG_FILE:-}" ]] && command -v normalize_catalog_engine >/dev/null 2>&1 && command -v get_catalog_engine_field >/dev/null 2>&1; then
     engine="$(normalize_catalog_engine "${engine}")"
     local catalog_port
     catalog_port="$(get_catalog_engine_field "${engine}" "secondaryPort")"
@@ -134,14 +134,46 @@ is_port_in_use() {
   return 1
 }
 
+_snapshot_bound_container_ports() {
+  if [[ -z "${CONTAINER_ENGINE:-}" ]]; then
+    return 0
+  fi
+
+  local all_cids
+  all_cids="$("${CONTAINER_ENGINE}" ps -a -q 2>/dev/null || true)"
+  if [[ -z "${all_cids}" ]]; then
+    return 0
+  fi
+
+  local cid_list=()
+  while IFS= read -r cid; do
+    [[ -n "${cid}" ]] && cid_list+=("${cid}")
+  done <<< "${all_cids}"
+  [[ ${#cid_list[@]} -eq 0 ]] && return 0
+
+  # shellcheck disable=SC2016
+  "${CONTAINER_ENGINE}" inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}' "${cid_list[@]}" 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -u || true
+}
+
 auto_allocate_port() {
   local base_port="$1"
   local host_ip="${2:-127.0.0.1}"
   local candidate="${base_port}"
   local max_probe=$((base_port + 200))
+  local probe_ip="${host_ip}"
+  if [[ "${probe_ip}" == "0.0.0.0" || "${probe_ip}" == "::" ]]; then
+    probe_ip="127.0.0.1"
+  fi
+
+  # Snapshot all bound container ports once to avoid O(200 * N) inspect loops.
+  local -A bound_ports=()
+  local bp
+  while IFS= read -r bp; do
+    [[ -n "${bp}" ]] && bound_ports["${bp}"]=1
+  done < <(_snapshot_bound_container_ports)
 
   while [[ "${candidate}" -le "${max_probe}" ]]; do
-    if ! is_port_in_use "${candidate}" "${host_ip}"; then
+    if [[ -z "${bound_ports[${candidate}]+x}" ]] && ! timeout 1 bash -c "</dev/tcp/${probe_ip}/${candidate}" 2>/dev/null; then
       echo "${candidate}"
       return 0
     fi

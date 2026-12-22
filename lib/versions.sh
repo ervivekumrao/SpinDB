@@ -212,35 +212,25 @@ clean_version_for_container_name() {
 }
 
 # ------------------------------------------------------------------------------
-# Base Image Repositories for All 13 Engines
+# Base Image Repositories for All 16 Engines (catalog-backed)
 # ------------------------------------------------------------------------------
 
 get_base_image_repo_for_engine() {
   local engine
   engine="$(normalize_engine_name "$1")"
-  case "${engine}" in
-    mysql)       echo "docker.io/library/mysql" ;;
-    mariadb)     echo "docker.io/library/mariadb" ;;
-    postgres)    echo "docker.io/library/postgres" ;;
-    pgvector)    echo "docker.io/pgvector/pgvector" ;;
-    postgis)     echo "docker.io/postgis/postgis" ;;
-    timescaledb) echo "docker.io/timescale/timescaledb" ;;
-    mssql)       echo "mcr.microsoft.com/mssql/server" ;;
-    oracle)      echo "ghcr.io/oracle/adb-free" ;;
-    mongodb)     echo "docker.io/library/mongo" ;;
-    redis)       echo "docker.io/library/redis" ;;
-    clickhouse)  echo "docker.io/clickhouse/clickhouse-server" ;;
-    cockroach)   echo "docker.io/cockroachdb/cockroach" ;;
-    snowflake)   echo "ghcr.io/nnnkkk7/snowflake-emulator" ;;
-    db2)         echo "icr.io/db2_community/db2" ;;
-    databricks)  echo "docker.io/apache/spark" ;;
-    duckdb)      echo "ghcr.io/nnnkkk7/snowflake-emulator" ;;
-    *)           echo "spindb/${engine}" ;;
-  esac
+  if command -v get_catalog_engine_field >/dev/null 2>&1; then
+    local cat_repo
+    cat_repo="$(get_catalog_engine_field "${engine}" "baseImage")"
+    if [[ -n "${cat_repo}" ]]; then
+      echo "${cat_repo}"
+      return 0
+    fi
+  fi
+  echo "spindb/${engine}"
 }
 
 # ------------------------------------------------------------------------------
-# Curated Verified Catalogs (Offline-First for All 13 Engines)
+# Curated Verified Catalogs (Offline-First for All 16 Engines)
 # ------------------------------------------------------------------------------
 
 get_curated_major_versions() {
@@ -572,8 +562,26 @@ fetch_remote_registry_tags() {
     return 1
   fi
 
-  # Parse tag names from JSON response
-  if [[ "${norm}" == "mssql" ]]; then
+  # Parse tag names safely using Python JSON parser (fallback to grep if Python unavailable)
+  local py_cmd=""
+  command -v python3 >/dev/null 2>&1 && py_cmd="python3" || { command -v python >/dev/null 2>&1 && py_cmd="python"; }
+  if [[ -n "${py_cmd}" ]]; then
+    printf '%s' "${json_resp}" | "${py_cmd}" -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+if isinstance(data.get("tags"), list):
+    for t in data["tags"]:
+        print(t)
+elif isinstance(data.get("results"), list):
+    for item in data["results"]:
+        name = item.get("name") if isinstance(item, dict) else None
+        if name:
+            print(name)
+' || true
+  elif [[ "${norm}" == "mssql" ]]; then
     echo "${json_resp}" | grep -o '"tags":\[[^]]*\]' | grep -o '"[^",]*"' | tr -d '"' | grep -v 'tags' || true
   else
     echo "${json_resp}" | grep -o '"name": *"[^"]*"' | cut -d'"' -f4 || true
@@ -749,7 +757,7 @@ list_all_supported_engines_matrix() {
   printf "  %-14s %-22s %-12s %s\n" "oracle" "Oracle ADB Free" "1521" "latest (default), 23ai, 23.4-free"
   printf "  %-14s %-22s %-12s %s\n" "db2" "IBM DB2 Enterprise" "50000" "11.5.9.0, 11.5.8.0, latest"
   printf "  %-14s %-22s %-12s %s\n" "snowflake" "Snowflake Local Emu" "8080" "latest"
-  printf "  %-14s %-22s %-12s %s\n" "duckdb" "DuckDB Local Server" "8080" "latest"
+  printf "  %-14s %-22s %-12s %s\n" "duckdb" "DuckDB Local Server" "8088" "latest (built from Database/DuckDB)"
   printf "  %-14s %-22s %-12s %s\n" "databricks" "Databricks Spark+Delta" "10000" "3.5.3 (default), 3.5.0, 3.4.1"
 
   printf "\n%bTo inspect complete versions, sub-versions, and cached images for any engine:%b\n" "${CLR_BOLD}" "${CLR_RESET}"
@@ -787,28 +795,6 @@ get_engine_versions_json() {
   local local_images
   local_images="$(get_locally_cached_images "${norm}")"
 
-  local cached_json="[]"
-  if [[ -n "${local_images}" ]]; then
-    local cached_items=()
-    while IFS= read -r line; do
-      [[ -z "${line}" ]] && continue
-      local tag
-      tag="$(echo "${line}" | sed -E 's/^.*:([^ ]+) *\((.*)\)$/\1/')"
-      local size
-      size="$(echo "${line}" | sed -E 's/^.*:([^ ]+) *\((.*)\)$/\2/')"
-      if [[ -n "${tag}" ]]; then
-        cached_items+=("{\"tag\":\"${tag}\",\"size\":\"${size}\"}")
-      fi
-    done <<< "${local_images}"
-    if [[ ${#cached_items[@]} -gt 0 ]]; then
-      local old_ifs="$IFS"
-      IFS=','
-      cached_json="[${cached_items[*]}]"
-      IFS="$old_ifs"
-    fi
-  fi
-
-  # Check if remote cache file exists
   local cache_file
   cache_file="$(get_cache_file_for_engine "${norm}")"
   local remote_tags=()
@@ -816,81 +802,95 @@ get_engine_versions_json() {
     mapfile -t remote_tags < <(read_cache_tags "${cache_file}")
   fi
 
-  local major_items=()
-  local major_keys=()
-  while IFS='|' read -r vtag vdesc; do
+  # Emit properly escaped JSON using Python stdlib
+  local py_cmd=""
+  command -v python3 >/dev/null 2>&1 && py_cmd="python3" || { command -v python >/dev/null 2>&1 && py_cmd="python"; }
+  local local_cached_lines="${local_images}"
+  local major_lines=""
+  major_lines="$(get_curated_major_versions "${norm}")"
+  local remote_lines=""
+  if [[ ${#remote_tags[@]} -gt 0 ]]; then
+    remote_lines="$(printf '%s\n' "${remote_tags[@]}")"
+  fi
+  local sub_kv_lines=""
+  while IFS='|' read -r vtag _vdesc; do
     [[ -z "${vtag}" ]] && continue
-    vdesc="${vdesc//\"/\\\"}"
-    major_items+=("{\"id\":\"${vtag}\",\"label\":\"${vdesc}\"}")
-    major_keys+=("${vtag}")
-  done < <(get_curated_major_versions "${norm}")
+    local scsv
+    scsv="$(get_curated_subversions_for_major "${norm}" "${vtag}")"
+    sub_kv_lines+="${vtag}"$'\t'"${scsv}"$'\n'
+  done <<< "${major_lines}"
 
-  if [[ ${#major_items[@]} -eq 0 ]]; then
-    major_items+=("{\"id\":\"latest\",\"label\":\"${norm} (latest)\"}")
-    major_keys+=("latest")
+  if [[ -n "${py_cmd}" ]]; then
+    "${py_cmd}" - "${norm}" "${default_major}" "${default_sub}" "${major_lines}" "${sub_kv_lines}" "${local_cached_lines}" "${remote_lines}" <<'PY'
+import json
+import re
+import sys
+
+engine, default_major, default_sub, major_raw, sub_kv_raw, local_raw, remote_raw = sys.argv[1:8]
+
+majors = []
+major_keys = []
+for line in major_raw.splitlines():
+    if not line.strip() or "|" not in line:
+        continue
+    vid, label = line.split("|", 1)
+    majors.append({"id": vid.strip(), "label": label.strip()})
+    major_keys.append(vid.strip())
+
+if not majors:
+    majors.append({"id": "latest", "label": f"{engine} (latest)"})
+    major_keys.append("latest")
+
+remote_tags = [t.strip() for t in remote_raw.splitlines() if t.strip()]
+
+sub_map_raw = {}
+for line in sub_kv_raw.splitlines():
+    if "\t" in line:
+        k, csv_val = line.split("\t", 1)
+        sub_map_raw[k.strip()] = [s.strip() for s in csv_val.split(",") if s.strip()]
+
+sub_versions = {}
+for mkey in major_keys:
+    items = list(sub_map_raw.get(mkey, []))
+    added_remote = 0
+    for rtag in remote_tags:
+        if rtag.startswith(mkey):
+            items.append(rtag)
+            added_remote += 1
+            if added_remote >= 5:
+                break
+    seen = set()
+    uniq = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            uniq.append(item)
+    sub_versions[mkey] = uniq
+
+local_cached = []
+for line in local_raw.splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    m = re.match(r"^.*:([^ ]+)\s*\((.*)\)$", line)
+    if m:
+        local_cached.append({"tag": m.group(1), "size": m.group(2)})
+
+payload = {
+    "status": "success",
+    "engine": engine,
+    "defaultMajor": default_major,
+    "defaultSub": default_sub,
+    "majorVersions": majors,
+    "subVersions": sub_versions,
+    "localCached": local_cached,
+}
+print(json.dumps(payload, indent=2))
+PY
+    return 0
   fi
 
-  local sub_entries=()
-  for mkey in "${major_keys[@]}"; do
-    local sub_csv
-    sub_csv="$(get_curated_subversions_for_major "${norm}" "${mkey}")"
-    local raw_subs=()
-    IFS=',' read -ra ADDR <<< "${sub_csv}"
-    for s in "${ADDR[@]}"; do
-      s="$(echo "${s}" | xargs)"
-      [[ -n "${s}" ]] && raw_subs+=("${s}")
-    done
-
-    # Add matching cached remote tags if available (limit 5)
-    local remote_count=0
-    for rtag in "${remote_tags[@]}"; do
-      if [[ "${rtag}" == "${mkey}"* ]]; then
-        raw_subs+=("${rtag}")
-        remote_count=$((remote_count + 1))
-        [[ ${remote_count} -ge 5 ]] && break
-      fi
-    done
-
-    # Build unique subversion list preserving order
-    local unique_subs=()
-    for s in "${raw_subs[@]}"; do
-      local exists=false
-      for u in "${unique_subs[@]}"; do
-        if [[ "${u}" == "${s}" ]]; then
-          exists=true
-          break
-        fi
-      done
-      if [[ "${exists}" == "false" ]]; then
-        unique_subs+=("${s}")
-      fi
-    done
-
-    local sub_json_items=()
-    for s in "${unique_subs[@]}"; do
-      sub_json_items+=("\"${s}\"")
-    done
-
-    local old_ifs="$IFS"
-    IFS=','
-    sub_entries+=("\"${mkey}\":[${sub_json_items[*]}]")
-    IFS="$old_ifs"
-  done
-
-  local old_ifs="$IFS"
-  IFS=','
-  local majors_joined="${major_items[*]}"
-  local subs_joined="${sub_entries[*]}"
-  IFS="$old_ifs"
-
-  printf '{\n'
-  printf '  "status": "success",\n'
-  printf '  "engine": "%s",\n' "${norm}"
-  printf '  "defaultMajor": "%s",\n' "${default_major}"
-  printf '  "defaultSub": "%s",\n' "${default_sub}"
-  printf '  "majorVersions": [%s],\n' "${majors_joined}"
-  printf '  "subVersions": {%s},\n' "${subs_joined}"
-  printf '  "localCached": %s\n' "${cached_json}"
-  printf '}\n'
+  printf '{"status":"success","engine":"%s","defaultMajor":"%s","defaultSub":"%s","majorVersions":[{"id":"%s","label":"%s"}],"subVersions":{"%s":["%s"]},"localCached":[]}\n' \
+    "${norm}" "${default_major}" "${default_sub}" "${default_major}" "${norm} (${default_major})" "${default_major}" "${default_sub}"
 }
 

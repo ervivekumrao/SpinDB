@@ -32,7 +32,7 @@ CONTAINER_DB_PORT=""
 EXPLICIT_PORT=false
 CONTAINER_IMAGE_NAME=""
 CONTAINER_REPO_NAME=""
-CONTAINER_ENGINE=""
+CONTAINER_ENGINE="${SPINDB_ENGINE:-${SPINDB_TEST_ENGINE:-}}"
 DATA_VOLUME=""
 HOST_BIND="127.0.0.1"
 RESOURCE_MEMORY=""
@@ -48,6 +48,7 @@ FORCE_REBUILD=false
 # shellcheck disable=SC2034
 PREFLIGHT_ONLY=false
 ENABLE_HEALTHCHECK=true
+RANDOM_PASSWORD=false
 
 require_arg() {
   if [[ "$2" -lt 2 ]]; then
@@ -76,25 +77,15 @@ _parse_ttl_seconds() {
 }
 
 _vendor_dir_for_engine() {
-  case "$(normalize_engine_name "$1")" in
-    mysql)       echo "MYSQL" ;;
-    mariadb)     echo "MariaDB" ;;
-    postgres)    echo "PostgreSQL" ;;
-    pgvector)    echo "pgvector" ;;
-    postgis)     echo "PostGIS" ;;
-    timescaledb) echo "TimescaleDB" ;;
-    mssql)       echo "SqlServer" ;;
-    oracle)      echo "Oracle" ;;
-    mongodb)     echo "MongoDB" ;;
-    db2)         echo "IBMDB2" ;;
-    redis)       echo "Redis" ;;
-    clickhouse)  echo "ClickHouse" ;;
-    cockroach)   echo "CockroachDB" ;;
-    snowflake)   echo "Snowflake" ;;
-    databricks)  echo "Databricks" ;;
-    duckdb)      echo "DuckDB" ;;
-    *)           echo "" ;;
-  esac
+  local dir=""
+  if command -v get_catalog_engine_field >/dev/null 2>&1; then
+    dir="$(get_catalog_engine_field "$1" "vendorDir")"
+  fi
+  if [[ -n "${dir}" ]]; then
+    echo "${dir}"
+    return 0
+  fi
+  echo ""
 }
 
 show_usage() {
@@ -121,7 +112,7 @@ ${CLR_BOLD}DATABASE & CACHE ENGINES (-t, --database-type):${CLR_RESET}
   * clickhouse    - ClickHouse Columnar OLAP Analytics Database (Default port: 8123, Native: 9000)
   * cockroach     - CockroachDB Distributed SQL Database (Default port: 26257, Web UI: 8080)
   * snowflake     - Snowflake Local Emulator with DuckDB Engine (Default port: 8080)
-  * duckdb        - DuckDB Analytical SQL Engine & Local Endpoint (Default port: 8080)
+  * duckdb        - DuckDB Analytical SQL Engine & HTTP Server (Default port: 8088)
   * databricks    - Databricks Local Engine: Apache Spark + Delta Lake (Default port: 10000, UI: 4040)
 
 ${CLR_BOLD}OPTIONS:${CLR_RESET}
@@ -145,6 +136,7 @@ ${CLR_BOLD}OPTIONS:${CLR_RESET}
   --env <KEY=VALUE>                Set an additional container environment variable (repeatable)
   -f, --force                      Force recreate container if name already exists
   --rebuild                        Build local SpinDB Dockerfile image instead of fast pull
+  --random-password                Generate an ephemeral high-entropy password for this launch
   --versions, --list-versions      List available database image versions & variants
   --no-healthcheck                 Disable container OCI healthcheck probes
   -c, --check, --preflight         Run host environment & library pre-flight checkup only
@@ -154,16 +146,18 @@ ${CLR_BOLD}CONTAINER LIFECYCLE & DISCOVERY SUBCOMMANDS:${CLR_RESET}
   spinctl status [--json] [name]   View running database containers (table or JSON)
   spinctl start <name>             Start a stopped database container
   spinctl restart <name>           Restart a database container
-  spinctl stop [name|--all]        Stop running database container(s)
-  spinctl logs [name]              Tail database container logs
-  spinctl rm [name|--all]          Stop and remove database container(s)
+  spinctl stop <name|--all>        Stop running database container(s)
+  spinctl logs <name>              Tail database container logs
+  spinctl rm <name|--all>          Stop and remove database container(s)
   spinctl prune [--expired]        Remove stopped containers (or only TTL-expired instances)
   spinctl connect <name>           Launch interactive client shell inside container
-  spinctl env <name> [--format]    Print connection env vars (--format env|json|jdbc)
+  spinctl env <name> [--format] [--mask] Print connection env vars (--format env|json|jdbc)
   spinctl seed <name> <file>       Execute seed script against a running container
   spinctl snapshot <cmd> [args]    Create, restore, list, or remove database snapshots
   spinctl up|down [-f spindb.yaml] Orchestrate multi-database stacks from spindb.yaml
   spinctl versions [vendor] [flt]  List available database image versions & variants
+  spinctl doctor                   Run deep host, rootless, cgroups & port diagnostics
+  spinctl completions <shell>      Generate shell completions (bash, zsh, fish)
   spinctl studio [options]         Launch browser-based SQL Client UI (DBeaver-style Web Studio)
   spinctl ui [name]                Alias for studio (pre-select specific database)
 
@@ -200,8 +194,26 @@ fi
 # Check for lifecycle and discovery subcommands first
 if [[ "$#" -gt 0 ]]; then
   case "${1,,}" in
-    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web|snapshot|up|down|compose|seed|prune)
-      handle_lifecycle_command "$@"
+    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web|snapshot|up|down|compose|seed|prune|doctor|completions|completion)
+      # Support -e / --engine appearing after the subcommand (e.g. spinctl status -e docker)
+      _subcmd_args=()
+      _i=1
+      while [[ $_i -le $# ]]; do
+        _arg="${!_i}"
+        case "${_arg,,}" in
+          -e|--engine)
+            _next=$((_i + 1))
+            if [[ $_next -le $# ]]; then
+              CONTAINER_ENGINE="${!_next}"
+              _i=$((_i + 2))
+              continue
+            fi
+            ;;
+        esac
+        _subcmd_args+=("${_arg}")
+        _i=$((_i + 1))
+      done
+      handle_lifecycle_command "${_subcmd_args[@]}"
       ;;
   esac
 fi
@@ -307,6 +319,10 @@ while [[ $# -gt 0 ]]; do
       FORCE_REBUILD=true
       shift 1
       ;;
+    --random-password)
+      RANDOM_PASSWORD=true
+      shift 1
+      ;;
     --versions|--list-versions)
       list_engine_versions "${CONTAINER_DB_TYPE}" "" false false
       exit 0
@@ -342,6 +358,25 @@ if [[ -n "${INIT_DIR}" && ! -d "${INIT_DIR}" ]]; then
   exit 1
 fi
 EXPIRES_AT=""
+if [[ "${RANDOM_PASSWORD}" == "true" ]]; then
+  _raw_secret="$(generate_property_secret 'SPINDB_EPHEMERAL_SECRET' | tr -cd 'A-Za-z0-9' | cut -c1-20)"
+  EPHEMERAL_DB_PASSWORD="Sp1n!${_raw_secret:-$(date +%s)}"
+  export POSTGRES_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MYSQL_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MYSQL_ROOT_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MARIADB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MARIADB_ROOT_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export REDIS_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export CLICKHOUSE_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export PGVECTOR_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export POSTGIS_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export TIMESCALEDB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MSSQL_SA_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MONGODB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export ORACLE_ADMIN_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export DB2_DB2INST1_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  log_info "Generated ephemeral random password (retrieve later via: spinctl env <container>)."
+fi
 if [[ -n "${TTL_DURATION}" ]]; then
   TTL_SECONDS="$(_parse_ttl_seconds "${TTL_DURATION}" || true)"
   if [[ -z "${TTL_SECONDS}" ]]; then
@@ -368,14 +403,29 @@ if [[ "${CONTAINER_ENGINE}" == "podman" ]]; then
   BUILD_OPTS=("--format" "docker")
 fi
 
-# Format volume argument if requested
+# Format volume argument if requested (append SELinux :Z only for Podman)
+_volume_mount_suffix() {
+  local mode="${1:-}"
+  local suffix=""
+  if [[ "${CONTAINER_ENGINE:-}" == "podman" && "${OS_FAMILY:-}" != "macos" && "${IS_WSL:-false}" != "true" ]]; then
+    if [[ -n "${mode}" ]]; then
+      suffix=":${mode},Z"
+    else
+      suffix=":Z"
+    fi
+  elif [[ -n "${mode}" ]]; then
+    suffix=":${mode}"
+  fi
+  printf '%s' "${suffix}"
+}
+
 VOLUME_ARG=()
 get_volume_param() {
   local container_dest="$1"
   if [[ -n "${DATA_VOLUME}" ]]; then
     if [[ -d "${DATA_VOLUME}" || "${DATA_VOLUME}" =~ ^/ ]]; then
       mkdir -p "${DATA_VOLUME}" 2>/dev/null || true
-      VOLUME_ARG=("-v" "${DATA_VOLUME}:${container_dest}:Z")
+      VOLUME_ARG=("-v" "${DATA_VOLUME}:${container_dest}$(_volume_mount_suffix)")
     else
       VOLUME_ARG=("-v" "${DATA_VOLUME}:${container_dest}")
     fi
@@ -390,6 +440,8 @@ _append_init_dir_mounts() {
   fi
   local abs_dir
   abs_dir="$(cd "${INIT_DIR}" && pwd)"
+  local mount_suffix
+  mount_suffix="$(_volume_mount_suffix ro)"
   local f
   for f in "${abs_dir}"/*; do
     [[ -f "${f}" ]] || continue
@@ -397,9 +449,9 @@ _append_init_dir_mounts() {
     bname="$(basename "${f}")"
     if [[ "${bname}" == "setupDB.sql" && ${#INIT_MOUNT[@]} -gt 0 ]]; then
       # User's setupDB.sql takes precedence if mounted into same target path
-      INIT_MOUNT=("-v" "${f}:${dest_dir}/${bname}:ro,Z")
+      INIT_MOUNT=("-v" "${f}:${dest_dir}/${bname}${mount_suffix}")
     else
-      INIT_MOUNT+=("-v" "${f}:${dest_dir}/${bname}:ro,Z")
+      INIT_MOUNT+=("-v" "${f}:${dest_dir}/${bname}${mount_suffix}")
     fi
   done
 }
@@ -620,7 +672,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     INIT_SCRIPT="${PROJECT_ROOT}/Database/MYSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -657,7 +709,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     INIT_SCRIPT="${PROJECT_ROOT}/Database/MariaDB/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -725,7 +777,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     INIT_SCRIPT="${PROJECT_ROOT}/Database/ClickHouse/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -761,7 +813,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -805,7 +857,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -849,7 +901,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -893,7 +945,7 @@ case "${CONTAINER_DB_TYPE,,}" in
     [[ -f "${INIT_SCRIPT}" ]] || INIT_SCRIPT="${PROJECT_ROOT}/Database/PostgreSQL/setupDB.sql"
     INIT_MOUNT=()
     if [[ -f "${INIT_SCRIPT}" ]]; then
-      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql:ro,Z")
+      INIT_MOUNT=("-v" "${INIT_SCRIPT}:/docker-entrypoint-initdb.d/setupDB.sql$(_volume_mount_suffix ro)")
     fi
     _append_init_dir_mounts "/docker-entrypoint-initdb.d"
 
@@ -1023,7 +1075,15 @@ case "${CONTAINER_DB_TYPE,,}" in
     get_volume_param "/data"
     log_info "Launching DuckDB Analytical Engine on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
-    IMAGE_REF="${REBUILT_IMAGE_REF:-ghcr.io/nnnkkk7/snowflake-emulator:${CONTAINER_DB_VERSION}}"
+    if [[ -n "${REBUILT_IMAGE_REF}" ]]; then
+      IMAGE_REF="${REBUILT_IMAGE_REF}"
+    else
+      IMAGE_REF="spindb/duckdb:${CONTAINER_DB_VERSION}"
+      if ! "${CONTAINER_ENGINE}" image inspect "${IMAGE_REF}" >/dev/null 2>&1; then
+        log_info "Building local DuckDB image '${IMAGE_REF}' from Database/DuckDB..."
+        "${CONTAINER_ENGINE}" build -t "${IMAGE_REF}" "${PROJECT_ROOT}/Database/DuckDB"
+      fi
+    fi
 
     apply_healthcheck "duckdb" "${DEFAULT_PORT}" "" "" ""
 
@@ -1036,6 +1096,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
+      -e DUCKDB_PORT="${DEFAULT_PORT}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}"
     ;;

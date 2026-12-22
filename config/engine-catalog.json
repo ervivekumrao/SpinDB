@@ -4,6 +4,7 @@
     "mysql": {
       "aliases": ["mysql"],
       "displayName": "MySQL",
+      "vendorDir": "MYSQL",
       "defaultPort": 3306,
       "dataPath": "/var/lib/mysql",
       "baseImage": "docker.io/library/mysql",
@@ -14,6 +15,7 @@
     "mariadb": {
       "aliases": ["mariadb"],
       "displayName": "MariaDB",
+      "vendorDir": "MariaDB",
       "defaultPort": 3306,
       "dataPath": "/var/lib/mysql",
       "baseImage": "docker.io/library/mariadb",
@@ -24,6 +26,7 @@
     "postgres": {
       "aliases": ["postgres", "postgresql"],
       "displayName": "PostgreSQL",
+      "vendorDir": "PostgreSQL",
       "defaultPort": 5432,
       "dataPath": "/var/lib/postgresql/data",
       "baseImage": "docker.io/library/postgres",
@@ -34,6 +37,7 @@
     "pgvector": {
       "aliases": ["pgvector"],
       "displayName": "PostgreSQL with pgvector",
+      "vendorDir": "pgvector",
       "defaultPort": 5432,
       "dataPath": "/var/lib/postgresql/data",
       "baseImage": "docker.io/pgvector/pgvector",
@@ -44,6 +48,7 @@
     "postgis": {
       "aliases": ["postgis"],
       "displayName": "PostGIS",
+      "vendorDir": "PostGIS",
       "defaultPort": 5432,
       "dataPath": "/var/lib/postgresql/data",
       "baseImage": "docker.io/postgis/postgis",
@@ -54,6 +59,7 @@
     "timescaledb": {
       "aliases": ["timescaledb", "timescale"],
       "displayName": "TimescaleDB",
+      "vendorDir": "TimescaleDB",
       "defaultPort": 5432,
       "dataPath": "/var/lib/postgresql/data",
       "baseImage": "docker.io/timescale/timescaledb",
@@ -64,6 +70,7 @@
     "mssql": {
       "aliases": ["mssql", "sqlserver", "sql server"],
       "displayName": "Microsoft SQL Server",
+      "vendorDir": "SqlServer",
       "defaultPort": 1433,
       "dataPath": "/var/opt/mssql",
       "baseImage": "mcr.microsoft.com/mssql/server",
@@ -74,6 +81,7 @@
     "oracle": {
       "aliases": ["oracle"],
       "displayName": "Oracle Database Free",
+      "vendorDir": "Oracle",
       "defaultPort": 1521,
       "dataPath": "/opt/oracle/oradata",
       "baseImage": "ghcr.io/oracle/adb-free",
@@ -84,6 +92,7 @@
     "mongodb": {
       "aliases": ["mongodb", "mongo"],
       "displayName": "MongoDB",
+      "vendorDir": "MongoDB",
       "defaultPort": 27017,
       "dataPath": "/data/db",
       "baseImage": "docker.io/library/mongo",
@@ -94,6 +103,7 @@
     "db2": {
       "aliases": ["db2", "ibmdb2"],
       "displayName": "IBM DB2",
+      "vendorDir": "IBMDB2",
       "defaultPort": 50000,
       "dataPath": "/database",
       "baseImage": "icr.io/db2_community/db2",
@@ -104,6 +114,7 @@
     "redis": {
       "aliases": ["redis", "valkey"],
       "displayName": "Redis",
+      "vendorDir": "Redis",
       "defaultPort": 6379,
       "secondaryPort": null,
       "dataPath": "/data",
@@ -115,6 +126,7 @@
     "clickhouse": {
       "aliases": ["clickhouse"],
       "displayName": "ClickHouse",
+      "vendorDir": "ClickHouse",
       "defaultPort": 8123,
       "secondaryPort": 9000,
       "dataPath": "/var/lib/clickhouse",
@@ -126,6 +138,7 @@
     "cockroach": {
       "aliases": ["cockroach", "cockroachdb"],
       "displayName": "CockroachDB",
+      "vendorDir": "CockroachDB",
       "defaultPort": 26257,
       "secondaryPort": 8080,
       "dataPath": "/cockroach/cockroach-data",
@@ -137,6 +150,7 @@
     "snowflake": {
       "aliases": ["snowflake", "snowflake-emulator"],
       "displayName": "Snowflake Local Emulator",
+      "vendorDir": "Snowflake",
       "defaultPort": 8080,
       "dataPath": "/data",
       "baseImage": "ghcr.io/nnnkkk7/snowflake-emulator",
@@ -147,9 +161,10 @@
     "duckdb": {
       "aliases": ["duckdb"],
       "displayName": "DuckDB",
-      "defaultPort": 8080,
+      "vendorDir": "DuckDB",
+      "defaultPort": 8088,
       "dataPath": "/data",
-      "baseImage": "ghcr.io/nnnkkk7/snowflake-emulator",
+      "baseImage": "spindb/duckdb",
       "defaultVersion": "latest",
       "snapshotFormat": "unsupported",
       "propertyPrefix": "DUCKDB"
@@ -157,6 +172,7 @@
     "databricks": {
       "aliases": ["databricks", "spark-delta", "delta-lake"],
       "displayName": "Databricks Local Engine",
+      "vendorDir": "Databricks",
       "defaultPort": 10000,
       "secondaryPort": 4040,
       "dataPath": "/opt/spark/data",

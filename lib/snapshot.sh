@@ -27,7 +27,8 @@ get_snapshot_dir() {
       sdir="/tmp/spindb-snapshots-${UID:-1000}"
     fi
   fi
-  mkdir -p "${sdir}" 2>/dev/null || true
+  mkdir -m 0700 -p "${sdir}" 2>/dev/null || true
+  chmod 0700 "${sdir}" 2>/dev/null || true
   echo "${sdir}"
 }
 
@@ -85,15 +86,21 @@ snapshot_create() {
   local format="sql"
   rm -f "${payload_tmp}"
 
+  # Ensure snapshot artifacts are created owner-readable/writable only (0600).
+  local prev_umask
+  prev_umask="$(umask)"
+  umask 077
+
   log_info "Creating snapshot '${snap_name}' for '${container}' (${engine})..."
 
+  local create_rc=0
   case "${engine}" in
     postgres|pgvector|postgis|timescaledb)
       local user pass db
       user="$(_snapshot_container_env "${container}" "POSTGRES_USER" "userid")"
       pass="$(_snapshot_container_env "${container}" "POSTGRES_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "POSTGRES_DB" "pgdb")"
-      "${CONTAINER_ENGINE}" exec -e PGPASSWORD="${pass}" "${container}" pg_dump -U "${user}" -d "${db}" --clean --if-exists > "${payload_tmp}"
+      "${CONTAINER_ENGINE}" exec -e PGPASSWORD="${pass}" "${container}" pg_dump -U "${user}" -d "${db}" --clean --if-exists > "${payload_tmp}" || create_rc=$?
       format="sql"
       ;;
     mysql|mariadb)
@@ -105,18 +112,34 @@ snapshot_create() {
       if [[ "${engine}" == "mariadb" ]]; then
         dump_bin="mariadb-dump"
       fi
-      "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v ${dump_bin} >/dev/null 2>&1 && ${dump_bin} -u root \"${db}\" || mysqldump -u \"${user}\" \"${db}\"" > "${payload_tmp}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c 'if command -v "$1" >/dev/null 2>&1; then "$1" --single-transaction --routines --triggers -u root "$3"; else mysqldump --single-transaction --routines --triggers -u "$2" "$3"; fi' _ "${dump_bin}" "${user}" "${db}" > "${payload_tmp}" || create_rc=$?
       format="sql"
       ;;
     redis)
-      local pass
+      local pass before_save after_save attempt
       pass="$(_snapshot_container_env "${container}" "REDIS_PASSWORD" "")"
+      local redis_env=()
       if [[ -n "${pass}" && "${pass}" != "REDIS_PASSWORD_VALUE" ]]; then
-        "${CONTAINER_ENGINE}" exec -e REDISCLI_AUTH="${pass}" "${container}" redis-cli SAVE >/dev/null
-      else
-        "${CONTAINER_ENGINE}" exec "${container}" redis-cli SAVE >/dev/null
+        redis_env=("-e" "REDISCLI_AUTH=${pass}")
       fi
-      "${CONTAINER_ENGINE}" cp "${container}:/data/dump.rdb" "${payload_tmp}"
+      before_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "0")"
+      "${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli BGSAVE >/dev/null || create_rc=$?
+      if [[ ${create_rc} -eq 0 ]]; then
+        local save_done=false
+        for (( attempt=1; attempt<=30; attempt++ )); do
+          after_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "${before_save}")"
+          if [[ -n "${after_save}" && "${after_save}" != "${before_save}" ]]; then
+            save_done=true
+            break
+          fi
+          sleep 1
+        done
+        if [[ "${save_done}" != "true" ]]; then
+          log_warn "Redis BGSAVE did not report completion within 30s; copying current dump.rdb."
+        fi
+        "${CONTAINER_ENGINE}" cp "${container}:/data/dump.rdb" "${payload_tmp}" || create_rc=$?
+      fi
       format="rdb"
       ;;
     mongodb)
@@ -124,27 +147,39 @@ snapshot_create() {
       user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
       pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "MONGO_INITDB_DATABASE" "mgdb")"
-      "${CONTAINER_ENGINE}" exec "${container}" mongodump -u "${user}" -p "${pass}" --authenticationDatabase admin -d "${db}" --archive > "${payload_tmp}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -e MONGO_SNAP_USER="${user}" -e MONGO_SNAP_PASS="${pass}" -e MONGO_SNAP_DB="${db}" "${container}" sh -c 'exec mongodump -u "$MONGO_SNAP_USER" -p "$MONGO_SNAP_PASS" --authenticationDatabase admin -d "$MONGO_SNAP_DB" --archive' > "${payload_tmp}" || create_rc=$?
       format="mongo-archive"
       ;;
     cockroach)
       local db
       db="$(_snapshot_container_env "${container}" "COCKROACH_DATABASE" "userdata")"
-      "${CONTAINER_ENGINE}" exec "${container}" /cockroach/cockroach dump "${db}" --insecure > "${payload_tmp}"
+      log_warn "Note: 'cockroach dump' is deprecated/removed in newer CockroachDB versions; consider pg_dump or SQL EXPORT if this fails."
+      "${CONTAINER_ENGINE}" exec "${container}" /cockroach/cockroach dump "${db}" --insecure > "${payload_tmp}" || create_rc=$?
       format="sql"
       ;;
     *)
+      umask "${prev_umask}"
       log_error "Snapshot creation is not supported for engine '${engine}'."
       rm -f "${payload_tmp}"
       return 1
       ;;
   esac
 
+  if [[ ${create_rc} -ne 0 ]]; then
+    umask "${prev_umask}"
+    log_error "Snapshot '${snap_name}' failed while exporting data (exit ${create_rc})."
+    rm -f "${payload_tmp}"
+    return "${create_rc}"
+  fi
+
   if [[ ! -s "${payload_tmp}" ]]; then
+    umask "${prev_umask}"
     log_error "Snapshot '${snap_name}' produced an empty payload."
     rm -f "${payload_tmp}"
     return 1
   fi
+  chmod 0600 "${payload_tmp}" 2>/dev/null || true
   mv -f "${payload_tmp}" "${payload_file}"
   local checksum
   checksum="$(_snapshot_sha256 "${payload_file}")"
@@ -159,7 +194,9 @@ snapshot_create() {
     echo "CHECKSUM_SHA256=${checksum}"
     echo "CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } > "${meta_tmp}"
+  chmod 0600 "${meta_tmp}" 2>/dev/null || true
   mv -f "${meta_tmp}" "${meta_file}"
+  umask "${prev_umask}"
 
   log_success "Snapshot '${snap_name}' saved (${payload_file})."
 }
@@ -230,7 +267,8 @@ snapshot_restore() {
       user="$(_snapshot_container_env "${container}" "MYSQL_USER|MARIADB_USER" "userid")"
       pass="$(_snapshot_container_env "${container}" "MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "MYSQL_DATABASE|MARIADB_DATABASE" "userdata")"
-      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${container}" sh -c "command -v mariadb >/dev/null 2>&1 && mariadb -u root \"${db}\" || mysql -u root \"${db}\" || mysql -u \"${user}\" \"${db}\"" < "${payload_file}"
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${container}" sh -c 'if command -v mariadb >/dev/null 2>&1; then mariadb -u root "$2"; else mysql -u root "$2" || mysql -u "$1" "$2"; fi' _ "${user}" "${db}" < "${payload_file}"
       ;;
     redis)
       "${CONTAINER_ENGINE}" stop "${container}" >/dev/null
@@ -238,10 +276,11 @@ snapshot_restore() {
       "${CONTAINER_ENGINE}" start "${container}" >/dev/null
       ;;
     mongodb)
-      local user pass db
+      local user pass
       user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
       pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
-      "${CONTAINER_ENGINE}" exec -i "${container}" mongorestore -u "${user}" -p "${pass}" --authenticationDatabase admin --drop --archive < "${payload_file}" >/dev/null
+      # shellcheck disable=SC2016
+      "${CONTAINER_ENGINE}" exec -i -e MONGO_SNAP_USER="${user}" -e MONGO_SNAP_PASS="${pass}" "${container}" sh -c 'exec mongorestore -u "$MONGO_SNAP_USER" -p "$MONGO_SNAP_PASS" --authenticationDatabase admin --drop --archive' < "${payload_file}" >/dev/null
       ;;
     cockroach)
       local db

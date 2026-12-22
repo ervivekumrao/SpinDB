@@ -16,13 +16,20 @@ source "${TESTS_DIR}/test_harness.sh"
 test_suite_start "Real-Time High-Concurrency Production Stress & Scalability Test"
 
 resolve_test_engine() {
+  if [[ -n "${SPINDB_TEST_ENGINE:-}" ]]; then
+    if command -v "${SPINDB_TEST_ENGINE}" >/dev/null 2>&1 && "${SPINDB_TEST_ENGINE}" info >/dev/null 2>&1; then
+      echo "${SPINDB_TEST_ENGINE}"
+      return 0
+    fi
+    return 1
+  fi
   if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
     echo "podman"
   elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     echo "docker"
   fi
 }
-ACTIVE_ENGINE="$(resolve_test_engine)"
+ACTIVE_ENGINE="$(resolve_test_engine || true)"
 
 # Unique test run identifiers
 PID="$$"
@@ -43,6 +50,7 @@ PORT_PG=15432
 PORT_RACE=16390
 
 cleanup_concurrency_test() {
+  rm -f "/tmp/${PREFIX}"*.log 2>/dev/null || true
   if [[ -n "${ACTIVE_ENGINE}" ]]; then
     # Force clean any containers matching our PID prefix
     local leftover
