@@ -445,38 +445,65 @@ fi
 # ------------------------------------------------------------------------------
 # Port Resolution & Dynamic Instance Naming (Option D: Port-Linked)
 # ------------------------------------------------------------------------------
-SPINDB_LAUNCH_LOCK_DIR="${TMPDIR:-/tmp}/spindb-launch.lock"
+SPINDB_LOCK_PARENT="${XDG_RUNTIME_DIR:-/tmp/spindb-${UID:-$(id -u)}}"
+mkdir -p "${SPINDB_LOCK_PARENT}" 2>/dev/null || true
+chmod 0700 "${SPINDB_LOCK_PARENT}" 2>/dev/null || true
+SPINDB_LAUNCH_LOCK_DIR="${SPINDB_LOCK_PARENT}/spindb-launch.lock"
+SPINDB_LOCK_HELD=false
+SPINDB_LOCK_WAIT_SECONDS="${SPINDB_LOCK_WAIT_SECONDS:-30}"
+
 acquire_launch_lock() {
-  if mkdir "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null; then
-    echo "$$" > "${SPINDB_LAUNCH_LOCK_DIR}/pid"
-    return 0
-  fi
-  local locked_pid=""
-  if [[ -f "${SPINDB_LAUNCH_LOCK_DIR}/pid" ]]; then
-    locked_pid="$(cat "${SPINDB_LAUNCH_LOCK_DIR}/pid" 2>/dev/null || true)"
-  fi
-  if [[ "${locked_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${locked_pid}" 2>/dev/null; then
-    rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+  local deadline=$(($(date +%s) + SPINDB_LOCK_WAIT_SECONDS))
+  while true; do
     if mkdir "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null; then
       echo "$$" > "${SPINDB_LAUNCH_LOCK_DIR}/pid"
+      SPINDB_LOCK_HELD=true
       return 0
     fi
-  fi
-  log_error "Another SpinDB launch is in progress (lock: ${SPINDB_LAUNCH_LOCK_DIR})."
-  return 1
+    local locked_pid=""
+    if [[ -f "${SPINDB_LAUNCH_LOCK_DIR}/pid" ]]; then
+      locked_pid="$(cat "${SPINDB_LAUNCH_LOCK_DIR}/pid" 2>/dev/null || true)"
+    fi
+    if [[ "${locked_pid}" =~ ^[0-9]+$ ]] && ! kill -0 "${locked_pid}" 2>/dev/null; then
+      rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+      continue
+    fi
+    if [[ "$(date +%s)" -ge "${deadline}" ]]; then
+      log_error "Timed out waiting for SpinDB launch lock (${SPINDB_LAUNCH_LOCK_DIR})."
+      return 1
+    fi
+    sleep 0.1
+  done
 }
 release_launch_lock() {
-  rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+  if [[ "${SPINDB_LOCK_HELD}" != "true" ]]; then
+    return 0
+  fi
+  local owner_pid=""
+  if [[ -f "${SPINDB_LAUNCH_LOCK_DIR}/pid" ]]; then
+    owner_pid="$(cat "${SPINDB_LAUNCH_LOCK_DIR}/pid" 2>/dev/null || true)"
+  fi
+  if [[ -z "${owner_pid}" || "${owner_pid}" == "$$" ]]; then
+    rm -rf "${SPINDB_LAUNCH_LOCK_DIR}" 2>/dev/null || true
+  fi
+  SPINDB_LOCK_HELD=false
 }
-trap 'release_launch_lock' EXIT
 acquire_launch_lock
+trap 'release_launch_lock' EXIT
 
 DEFAULT_PORT="$(get_default_port_for_engine "${CONTAINER_DB_TYPE}")"
 
 if [[ "${EXPLICIT_PORT}" == "true" ]]; then
   if is_port_in_use "${CONTAINER_DB_PORT}" "${HOST_BIND}"; then
-    show_port_conflict_error "${CONTAINER_DB_PORT}" "${CONTAINER_DB_TYPE}" "${HOST_BIND}"
-    exit 1
+    local_port_owner="$(find_container_by_port "${CONTAINER_DB_PORT}" 2>/dev/null || true)"
+    local_port_owner_name="${local_port_owner%%|*}"
+    local_intended_name="$(resolve_instance_name "${CONTAINER_DB_TYPE}" "${CONTAINER_DB_PORT}" "${CONTAINER_DB_NAME}" "${CONTAINER_DB_VERSION}")"
+    if [[ "${FORCE_RECREATE}" == "true" && -n "${local_port_owner_name}" && "${local_port_owner_name}" == "${local_intended_name}" ]]; then
+      log_info "Port ${CONTAINER_DB_PORT} is owned by '${local_port_owner_name}', which will be recreated (--force)."
+    else
+      show_port_conflict_error "${CONTAINER_DB_PORT}" "${CONTAINER_DB_TYPE}" "${HOST_BIND}"
+      exit 1
+    fi
   fi
 else
   if is_port_in_use "${DEFAULT_PORT}" "${HOST_BIND}"; then
@@ -1090,6 +1117,10 @@ case "${CONTAINER_DB_TYPE,,}" in
     exit 1
     ;;
 esac
+
+# Release launch lock once container creation/start has been submitted so
+# readiness probing does not serialize unrelated concurrent launches.
+release_launch_lock
 
 # Monitor container readiness
 wait_for_container_health "${CONTAINER_DB_NAME}" "${CONTAINER_DB_PORT}" "${HOST_BIND}"

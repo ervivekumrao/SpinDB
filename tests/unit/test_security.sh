@@ -62,10 +62,34 @@ test_no_plaintext_passwords_in_dockerfile_env() {
   return 0
 }
 
+test_no_bash_x_in_dockerfiles() {
+  if grep -rnE 'ENTRYPOINT.*bash.*-x' "${PROJECT_ROOT}/Database" --include="Dockerfile" >/dev/null 2>&1; then
+    printf "Detected secret-leaking 'bash -x' in Dockerfile ENTRYPOINT\n" >&2
+    return 1
+  fi
+  return 0
+}
+
+test_no_build_time_password_sed() {
+  if grep -rnE '^RUN .*sed .*PASSWORD' "${PROJECT_ROOT}/Database" --include="Dockerfile" >/dev/null 2>&1; then
+    printf "Detected build-time password sed substitution in Dockerfile\n" >&2
+    return 1
+  fi
+  return 0
+}
+
+test_container_engine_allowlisted() {
+  grep -q 'Allowed values: podman, docker' "${PROJECT_ROOT}/lib/engine.sh"
+  return 0
+}
+
 run_test "MSSQL does not disable CLR strict security" test_mssql_no_insecure_clr
 run_test "All RDBMS setup scripts are idempotent (IF NOT EXISTS)" test_idempotent_sql_scripts
 run_test "Default host binding is 127.0.0.1 (Localhost Security)" test_default_bind_is_localhost
 run_test "Resource limits (--memory, --cpus) are available" test_resource_limits_documented
 run_test "No plaintext passwords hardcoded into Dockerfiles" test_no_plaintext_passwords_in_dockerfile_env
+run_test "No secret-leaking bash -x in Dockerfile ENTRYPOINT" test_no_bash_x_in_dockerfiles
+run_test "No build-time password sed substitution in Dockerfiles" test_no_build_time_password_sed
+run_test "Explicit -e container engine flag is allowlisted" test_container_engine_allowlisted
 
 test_suite_end

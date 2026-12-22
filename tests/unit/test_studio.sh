@@ -152,15 +152,53 @@ test_studio_server_smoke_startup_and_api() {
   stats_json="$(curl -s "http://127.0.0.1:${test_port}/api/stats")"
   assert_contains "${stats_json}" '"status": "ok"' "API /api/stats failed"
 
-  # Test GET /api/container-logs rejects invalid container name cleanly (400)
+  # Test GET /api/container-logs requires CSRF token (403 without token)
+  local logs_unauth_code
+  logs_unauth_code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${test_port}/api/container-logs?container=bad;name")"
+  assert_equals "403" "${logs_unauth_code}" "API /api/container-logs without token should return 403"
+
+  # Extract Studio CSRF token injected into index HTML
+  local studio_token
+  studio_token="$(printf '%s' "${index_html}" | python3 -c 'import re, sys; m = re.search(r"window\.__STUDIO_TOKEN__\s*=\s*\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")')"
+  if [[ -z "${studio_token}" ]]; then
+    printf "Failed to extract window.__STUDIO_TOKEN__ from index HTML\n" >&2
+    return 1
+  fi
+
+  # Test GET /api/container-logs rejects invalid container name cleanly (400) when authenticated
   local logs_code
-  logs_code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${test_port}/api/container-logs?container=bad;name")"
+  logs_code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-SpinDB-Token: ${studio_token}" "http://127.0.0.1:${test_port}/api/container-logs?container=bad;name")"
   assert_equals "400" "${logs_code}" "API /api/container-logs should reject invalid container name"
+
+  # Test GET /api/dump rejects unauthenticated requests (403)
+  local dump_unauth_code
+  dump_unauth_code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${test_port}/api/dump?container=test&engine=postgres")"
+  assert_equals "403" "${dump_unauth_code}" "API /api/dump without token should return 403"
+
+  # Test GET /api/versions rejects unsupported engine (400)
+  local bad_ver_code
+  bad_ver_code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${test_port}/api/versions?engine=--refresh")"
+  assert_equals "400" "${bad_ver_code}" "API /api/versions should reject flag-like engine"
 
   # Test CSRF protection rejects cross-origin POST without token (403)
   local csrf_code
   csrf_code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: https://evil.example" -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:${test_port}/api/query")"
   assert_equals "403" "${csrf_code}" "Cross-origin POST without token should be rejected with 403"
+
+  # Test CSRF protection rejects headerless local POST without token (403)
+  local local_no_tok_code
+  local_no_tok_code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:${test_port}/api/query")"
+  assert_equals "403" "${local_no_tok_code}" "Headerless POST without token should be rejected with 403"
+
+  # Test POST /api/spin rejects flag injection when authenticated (400)
+  local spin_inj_code
+  spin_inj_code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-SpinDB-Token: ${studio_token}" -H "Content-Type: application/json" -d '{"engine":"postgres","version":"--env","name":"-f"}' "http://127.0.0.1:${test_port}/api/spin")"
+  assert_equals "400" "${spin_inj_code}" "API /api/spin should reject flag-like version/name"
+
+  # Test malformed JSON body returns 400 when authenticated
+  local bad_json_code
+  bad_json_code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-SpinDB-Token: ${studio_token}" -H "Content-Type: application/json" -d '{not-json' "http://127.0.0.1:${test_port}/api/query")"
+  assert_equals "400" "${bad_json_code}" "Malformed JSON POST should return 400"
 
   # Test New UI controls exist in index HTML
   assert_contains "${index_html}" "window.__STUDIO_TOKEN__" "Index HTML missing studio CSRF token injection"
@@ -168,6 +206,11 @@ test_studio_server_smoke_startup_and_api() {
   assert_contains "${index_html}" "explainQuery()" "Index HTML missing Explain button"
   assert_contains "${index_html}" "openBookmarksModal()" "Index HTML missing Bookmarks button"
   assert_contains "${index_html}" "openImportDataModal()" "Index HTML missing Import CSV/JSON button"
+
+  # Test CSP header on index HTML
+  local csp_header
+  csp_header="$(curl -s -I "http://127.0.0.1:${test_port}/" | grep -i '^Content-Security-Policy:' || true)"
+  assert_contains "${csp_header}" "frame-ancestors 'none'" "Index HTML missing CSP header"
 
   # Stop server
   kill -9 "${py_pid}" 2>/dev/null || true

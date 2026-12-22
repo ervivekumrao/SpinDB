@@ -220,6 +220,11 @@ run_preflight_check() {
 
   # Determine active container engine
   if [[ -n "${CONTAINER_ENGINE}" ]]; then
+    CONTAINER_ENGINE="${CONTAINER_ENGINE,,}"
+    if [[ "${CONTAINER_ENGINE}" != "podman" && "${CONTAINER_ENGINE}" != "docker" ]]; then
+      log_error "Unsupported container engine '${CONTAINER_ENGINE}'. Allowed values: podman, docker."
+      exit 1
+    fi
     if ! command -v "${CONTAINER_ENGINE}" >/dev/null 2>&1; then
       log_error "Explicitly requested engine '${CONTAINER_ENGINE}' is not installed!"
       printf "Run this command to install it for your %s system:\n\n" "${OS_NAME}"

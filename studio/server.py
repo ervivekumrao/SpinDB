@@ -7,6 +7,9 @@ Zero external dependencies (uses Python standard library).
 """
 
 import csv
+import hashlib
+import hmac
+import html
 import io
 import json
 import os
@@ -16,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -42,17 +46,89 @@ STUDIO_MAX_QUERY_CHARS = int(os.environ.get("SPINDB_STUDIO_MAX_QUERY_CHARS", "10
 STUDIO_MAX_RESULT_ROWS = int(os.environ.get("SPINDB_STUDIO_MAX_RESULT_ROWS", "1000"))
 STUDIO_AUDIT_LOG = os.environ.get("SPINDB_STUDIO_AUDIT_LOG", "")
 
-# Per-process CSRF/Origin token injected into studio.html
-STUDIO_AUTH_TOKEN = secrets.token_hex(24)
+# Per-process CSRF/Origin token injected into studio.html (overridable via env)
+STUDIO_AUTH_TOKEN = os.environ.get("SPINDB_STUDIO_TOKEN") or secrets.token_hex(24)
 
 _SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
-_SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_SAFE_CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_SAFE_VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_ALLOWED_DRIVER_HOSTS = {"repo1.maven.org", "jdbc.postgresql.org", "repo.maven.apache.org"}
+_STUDIO_CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 def _validate_sql_ident(value, label="identifier"):
     if not value or not isinstance(value, str) or len(value) > 128 or not _SAFE_SQL_IDENT_RE.match(value):
         raise ValueError(f"Invalid SQL {label}: '{value}'")
     return value
+
+
+def _validate_container_name(value):
+    if not value or not isinstance(value, str) or not _SAFE_CONTAINER_NAME_RE.match(value):
+        raise ValueError("Invalid container name.")
+    return value
+
+
+def _validate_version_tag(value):
+    if not value or not isinstance(value, str) or not _SAFE_VERSION_TAG_RE.match(value):
+        raise ValueError("Invalid version tag.")
+    return value
+
+
+def _validate_port(value):
+    if value is None or value == "":
+        return ""
+    s = str(value).strip()
+    if not s.isdigit():
+        raise ValueError("Port must be a numeric value between 1 and 65535.")
+    num = int(s)
+    if num < 1 or num > 65535:
+        raise ValueError("Port must be between 1 and 65535.")
+    return str(num)
+
+
+def _sanitize_header_filename(value, fallback="spindb_dump.sql"):
+    cleaned = _SAFE_FILENAME_RE.sub("_", str(value or "")).strip("._")
+    return cleaned[:128] if cleaned else fallback
+
+
+def _json_for_script(value):
+    """Serializes JSON safely for embedding inside an HTML <script> element."""
+    raw = json.dumps(value)
+    return (
+        raw.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _redact_jdbc_url(url, password):
+    if not url:
+        return url
+    if password:
+        return url.replace(f":{password}@", ":***@").replace(f"password={password}", "password=***")
+    return url
+
+
+def _redact_container(container):
+    """Returns a copy of container metadata without plaintext credentials."""
+    copy = dict(container)
+    pw = copy.get("password", "")
+    copy["hasPassword"] = bool(pw)
+    copy["password"] = ""
+    copy["jdbcUrl"] = _redact_jdbc_url(copy.get("jdbcUrl", ""), pw)
+    return copy
 
 
 def _sql_escape_str(value):
@@ -656,6 +732,11 @@ def check_driver_downloaded(file_name):
 
 def execute_database_query(engine_name, container_name, query, db_info=None):
     """Executes a query inside the container via engine-native client."""
+    try:
+        container_name = _validate_container_name(container_name)
+    except ValueError as ve:
+        return {"status": "error", "message": str(ve)}
+
     container_engine = (db_info.get("runtime") if db_info else None) or resolve_container_engine()
     start_time = time.time()
 
@@ -669,7 +750,7 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
         }
 
     # Ensure container is running
-    inspect_cmd = [container_engine, "inspect", "-f", "{{.State.Running}}", container_name]
+    inspect_cmd = [container_engine, "inspect", "-f", "{{.State.Running}}", "--", container_name]
     try:
         chk = subprocess.run(inspect_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)
         if "true" not in chk.stdout.lower():
@@ -1580,7 +1661,25 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SpinDB-Token")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 
-    def _verify_request_origin(self, require_csrf_if_browser=False):
+    def _apply_security_headers(self, include_csp=False):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if include_csp:
+            self.send_header("Content-Security-Policy", _STUDIO_CSP)
+
+    def _has_valid_token(self, query_params=None, allow_query_param=False):
+        expected = getattr(self.server, "auth_token", STUDIO_AUTH_TOKEN)
+        provided = self.headers.get("X-SpinDB-Token") or ""
+        if provided and hmac.compare_digest(provided, expected):
+            return True
+        if allow_query_param and query_params:
+            qtok = (query_params.get("token") or [""])[0]
+            if qtok and hmac.compare_digest(qtok, expected):
+                return True
+        return False
+
+    def _verify_request_origin(self, require_token=False, query_params=None, allow_query_token=False):
         origin = self.headers.get("Origin")
         server_port = getattr(self.server, "server_port", 8080)
         if origin and not _is_allowed_origin(origin, server_port):
@@ -1592,12 +1691,9 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             self.send_json({"status": "error", "message": "Cross-site request blocked."}, status_code=403)
             return False
 
-        if require_csrf_if_browser:
-            expected = getattr(self.server, "auth_token", STUDIO_AUTH_TOKEN)
-            provided = self.headers.get("X-SpinDB-Token")
-            if (origin or sec_fetch_site or provided is not None) and provided != expected:
-                self.send_json({"status": "error", "message": "Invalid or missing Studio CSRF token."}, status_code=403)
-                return False
+        if require_token and not self._has_valid_token(query_params, allow_query_param=allow_query_token):
+            self.send_json({"status": "error", "message": "Invalid or missing Studio CSRF token."}, status_code=403)
+            return False
 
         return True
 
@@ -1607,6 +1703,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            self._apply_security_headers()
             self._apply_cors_headers()
             self.end_headers()
             self.wfile.write(body)
@@ -1614,14 +1711,15 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             pass
 
     def do_OPTIONS(self):
-        if not self._verify_request_origin(require_csrf_if_browser=False):
+        if not self._verify_request_origin(require_token=False):
             return
         self.send_response(204)
+        self._apply_security_headers()
         self._apply_cors_headers()
         self.end_headers()
 
     def do_GET(self):
-        if not self._verify_request_origin(require_csrf_if_browser=False):
+        if not self._verify_request_origin(require_token=False):
             return
 
         parsed = urllib.parse.urlparse(self.path)
@@ -1629,7 +1727,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         query_params = urllib.parse.parse_qs(parsed.query)
 
         if path in ("/", "/index.html"):
-            containers = get_running_containers()
+            containers = [_redact_container(c) for c in get_running_containers()]
             catalog_copy = {}
             for k, v in DRIVER_CATALOG.items():
                 v_copy = dict(v)
@@ -1638,28 +1736,30 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
 
             init_script = (
                 f"<script>\n"
-                f"  window.__INITIAL_CONTAINERS__ = {json.dumps(containers)};\n"
-                f"  window.__INITIAL_DRIVERS__ = {json.dumps(catalog_copy)};\n"
-                f"  window.__INITIAL_TARGET__ = {json.dumps(getattr(self.server, 'target_container', None))};\n"
-                f"  window.__STUDIO_TOKEN__ = {json.dumps(getattr(self.server, 'auth_token', STUDIO_AUTH_TOKEN))};\n"
+                f"  window.__INITIAL_CONTAINERS__ = {_json_for_script(containers)};\n"
+                f"  window.__INITIAL_DRIVERS__ = {_json_for_script(catalog_copy)};\n"
+                f"  window.__INITIAL_TARGET__ = {_json_for_script(getattr(self.server, 'target_container', None))};\n"
+                f"  window.__STUDIO_TOKEN__ = {_json_for_script(getattr(self.server, 'auth_token', STUDIO_AUTH_TOKEN))};\n"
                 f"</script>"
             )
             raw_html = get_studio_html()
-            html = raw_html.replace("<!-- INITIAL_DATA -->", init_script)
-            body = html.encode("utf-8")
+            rendered_html = raw_html.replace("<!-- INITIAL_DATA -->", init_script)
+            body = rendered_html.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
             self.send_header("Pragma", "no-cache")
             self.send_header("Expires", "0")
+            self._apply_security_headers(include_csp=True)
             self.end_headers()
             self.wfile.write(body)
             return
 
         if path == "/api/containers":
             engine = resolve_container_engine()
-            containers = get_running_containers()
+            raw_containers = get_running_containers()
+            containers = raw_containers if self._has_valid_token() else [_redact_container(c) for c in raw_containers]
             running_names = [c["name"] for c in containers]
             pending = get_active_spin_jobs(running_names)
             self.send_json({"status": "ok", "engine": engine, "containers": containers, "pending": pending})
@@ -1671,6 +1771,8 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/container-logs":
+            if not self._verify_request_origin(require_token=True):
+                return
             cname = query_params.get("container", [""])[0]
             tail = query_params.get("tail", ["200"])[0]
             containers = get_running_containers()
@@ -1700,7 +1802,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/versions":
-            engine = query_params.get("engine", ["postgres"])[0].lower()
+            engine = query_params.get("engine", ["postgres"])[0].lower().strip()
+            catalog_engines = load_engine_catalog()
+            if engine not in DRIVER_CATALOG and engine not in catalog_engines:
+                self.send_json({"status": "error", "message": f"Unsupported engine: {engine}"}, status_code=400)
+                return
             try:
                 res = subprocess.run(
                     [str(SPINCTL_BIN), "versions", engine, "--json"],
@@ -1769,15 +1875,24 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/dump":
+            if not self._verify_request_origin(require_token=True, query_params=query_params, allow_query_token=True):
+                return
             cname = query_params.get("container", [""])[0]
             engine = query_params.get("engine", ["postgres"])[0]
+            try:
+                cname = _validate_container_name(cname)
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
+                return
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == cname), None)
             dump_data, filename = dump_database(engine, cname, db_info)
+            safe_filename = _sanitize_header_filename(filename)
             self.send_response(200)
             self.send_header("Content-Type", "application/sql")
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_filename}"')
             self.send_header("Content-Length", str(len(dump_data)))
+            self._apply_security_headers()
             self._apply_cors_headers()
             self.end_headers()
             self.wfile.write(dump_data)
@@ -1787,11 +1902,12 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             docs_file = PROJECT_ROOT / "docs" / "DATABASE_GUIDE.md"
             if docs_file.exists():
                 with open(docs_file, "r", encoding="utf-8") as f:
-                    content = f.read()
-                body = f"<pre style='background:#1e293b; color:#f8fafc; padding:20px; font-family:monospace;'>{content}</pre>".encode("utf-8")
+                    content = html.escape(f.read())
+                body = f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>SpinDB Guide</title></head><body><pre style='background:#1e293b; color:#f8fafc; padding:20px; font-family:monospace; white-space:pre-wrap;'>{content}</pre></body></html>".encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                self._apply_security_headers(include_csp=True)
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -1800,7 +1916,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
-        if not self._verify_request_origin(require_csrf_if_browser=True):
+        if not self._verify_request_origin(require_token=True):
             return
 
         parsed = urllib.parse.urlparse(self.path)
@@ -1809,7 +1925,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         try:
             content_length = int(self.headers.get("Content-Length", 0))
         except (TypeError, ValueError):
-            content_length = 0
+            self.send_json({"status": "error", "message": "Invalid Content-Length header."}, status_code=400)
+            return
+        if content_length < 0:
+            self.send_json({"status": "error", "message": "Invalid negative Content-Length header."}, status_code=400)
+            return
         if content_length > STUDIO_MAX_REQUEST_BYTES:
             self.send_json({
                 "status": "error",
@@ -1820,7 +1940,11 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         try:
             payload = json.loads(body.decode("utf-8"))
         except Exception:
-            payload = {}
+            self.send_json({"status": "error", "message": "Invalid JSON request body."}, status_code=400)
+            return
+        if not isinstance(payload, dict):
+            self.send_json({"status": "error", "message": "JSON request body must be an object."}, status_code=400)
+            return
 
         if path == "/api/query":
             cname = payload.get("container", "")
@@ -1903,28 +2027,67 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/download-driver":
-            engine = payload.get("engine", "postgres").lower()
-            driver = DRIVER_CATALOG.get(engine, DRIVER_CATALOG["postgres"])
+            engine = str(payload.get("engine", "postgres")).lower().strip()
+            if engine not in DRIVER_CATALOG:
+                self.send_json({"status": "error", "message": f"Unsupported driver engine: {engine}"}, status_code=400)
+                return
+            driver = DRIVER_CATALOG[engine]
             download_url = driver["downloadUrl"]
-            file_name = driver["fileName"]
-            dest_path = DRIVERS_DIR / file_name
+            file_name = _sanitize_header_filename(driver["fileName"], fallback="driver.jar")
+            expected_sha256 = (driver.get("sha256") or "").lower().strip()
+
+            parsed_url = urllib.parse.urlparse(download_url)
+            if parsed_url.scheme != "https" or parsed_url.hostname not in _ALLOWED_DRIVER_HOSTS:
+                self.send_json({"status": "error", "message": "Driver download URL is not from an allowed HTTPS host."}, status_code=400)
+                return
+
+            dest_dir = USER_CACHE_DRIVERS_DIR
+            dest_path = dest_dir / file_name
+            tmp_path = None
 
             try:
-                DRIVERS_DIR.mkdir(parents=True, exist_ok=True)
+                dest_dir.mkdir(parents=True, exist_ok=True)
                 req = urllib.request.Request(
                     download_url,
                     headers={"User-Agent": "SpinDB-Studio/1.0"}
                 )
-                with urllib.request.urlopen(req, timeout=30) as response, open(dest_path, "wb") as out_file:
-                    shutil.copyfileobj(response, out_file)
+                hasher = hashlib.sha256()
+                magic = b""
+                with tempfile.NamedTemporaryFile(dir=dest_dir, prefix=f".{file_name}.", suffix=".tmp", delete=False) as tmp_file:
+                    tmp_path = Path(tmp_file.name)
+                    with urllib.request.urlopen(req, timeout=30) as response:
+                        while True:
+                            chunk = response.read(65536)
+                            if not chunk:
+                                break
+                            if len(magic) < 4:
+                                magic += chunk[: 4 - len(magic)]
+                            hasher.update(chunk)
+                            tmp_file.write(chunk)
+
+                if magic != b"PK\x03\x04":
+                    raise ValueError("Downloaded file is not a valid JAR archive.")
+                actual_sha256 = hasher.hexdigest().lower()
+                if expected_sha256 and not hmac.compare_digest(actual_sha256, expected_sha256):
+                    raise ValueError("Driver JAR SHA-256 checksum verification failed.")
+
+                os.replace(tmp_path, dest_path)
+                tmp_path = None
 
                 self.send_json({
                     "status": "ok",
                     "fileName": file_name,
                     "path": str(dest_path),
+                    "sha256": actual_sha256,
+                    "checksumVerified": bool(expected_sha256),
                     "size": dest_path.stat().st_size
                 })
             except Exception as e:
+                if tmp_path and tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
                 self.send_json({"status": "error", "message": str(e)}, status_code=500)
             return
 
@@ -1937,10 +2100,23 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/spin":
-            engine = payload.get("engine", "postgres")
-            name = payload.get("name", "")
+            engine = str(payload.get("engine", "postgres")).lower().strip()
+            name = str(payload.get("name", "") or "").strip()
             port = payload.get("port", "")
-            version = payload.get("version", "latest")
+            version = str(payload.get("version", "latest") or "latest").strip()
+
+            catalog_engines = load_engine_catalog()
+            if engine not in DRIVER_CATALOG and engine not in catalog_engines:
+                self.send_json({"status": "error", "message": f"Unsupported engine: {engine}"}, status_code=400)
+                return
+            try:
+                if name:
+                    name = _validate_container_name(name)
+                port = _validate_port(port)
+                version = _validate_version_tag(version)
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
+                return
 
             catalog_entry = DRIVER_CATALOG.get(engine, {})
             default_port = catalog_entry.get("defaultPort", "5432")
@@ -2050,14 +2226,19 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/container-action":
-            action = payload.get("action", "")
-            name = payload.get("name", "")
+            action = str(payload.get("action", "")).strip()
+            name = str(payload.get("name", "")).strip()
+            try:
+                name = _validate_container_name(name)
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
+                return
             containers = get_running_containers()
             db_info = next((c for c in containers if c["name"] == name), None)
             c_engine = (db_info.get("runtime") if db_info else None) or resolve_container_engine()
             if action in ("start", "stop", "restart") and name:
                 try:
-                    res = subprocess.run([c_engine, action, name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                    res = subprocess.run([c_engine, action, "--", name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
                     write_studio_audit("container_action", {
                         "container": name,
                         "action": action,
