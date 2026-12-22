@@ -72,8 +72,8 @@ test_compose_up_status_down() {
 
   local env_json
   env_json="$("${PROJECT_ROOT}/bin/spinctl" env "${STACK_REDIS}" --format json)"
+  python3 -c 'import json, sys; p = json.loads(sys.argv[1]).get("port"); assert p == "16379", f"expected port 16379, got {p!r}"' "${env_json}"
   assert_contains "${env_json}" '"port":"16379"' "env --format json port mismatch"
-  echo "${env_json}" | python3 -m json.tool >/dev/null
 
   local compose_status
   compose_status="$("${PROJECT_ROOT}/bin/spinctl" compose status -f "${STACK_FILE}")"

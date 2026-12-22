@@ -52,7 +52,7 @@ test:
 	@chmod +x tests/run_all_tests.sh && ./tests/run_all_tests.sh
 
 test-unit:
-	@for t in tests/unit/test_*.sh; do chmod +x $$t && ./$$t; done
+	@for t in tests/unit/test_*.sh; do chmod +x $$t && ./$$t || exit 1; done
 	@python3 -m unittest discover -s tests/unit -p "test_*.py" -v
 
 test-smoke:

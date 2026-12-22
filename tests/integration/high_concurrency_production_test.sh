@@ -90,7 +90,7 @@ test_concurrent_multi_instance_provisioning() {
     if ! wait "${pids[$i]}"; then
       printf "Parallel launch failed for container index %d! Log:\n" "$i" >&2
       cat "${logs[$i]}" >&2
-      ((failures++))
+      ((failures+=1))
     fi
     rm -f "${logs[$i]}"
   done
@@ -123,7 +123,7 @@ test_concurrent_cli_inspection_load() {
 
   for qpid in "${query_pids[@]}"; do
     if ! wait "${qpid}"; then
-      ((query_fails++))
+      ((query_fails+=1))
     fi
   done
 
@@ -159,9 +159,9 @@ test_port_collision_race_condition() {
     local code
     code="$(cat "${tmp_dir}/code-${i}")"
     if [[ "${code}" -eq 0 ]]; then
-      ((successes++))
+      ((successes+=1))
     else
-      ((rejections++))
+      ((rejections+=1))
     fi
   done
   rm -rf "${tmp_dir}"
@@ -205,9 +205,9 @@ test_name_collision_race_condition() {
     local code
     code="$(cat "${tmp_dir}/code-${i}")"
     if [[ "${code}" -eq 0 ]]; then
-      ((successes++))
+      ((successes+=1))
     else
-      ((rejections++))
+      ((rejections+=1))
     fi
   done
   rm -rf "${tmp_dir}"

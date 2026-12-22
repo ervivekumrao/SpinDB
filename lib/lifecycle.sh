@@ -599,7 +599,7 @@ handle_lifecycle_command() {
           local py_cmd=""
           command -v python3 >/dev/null 2>&1 && py_cmd="python3" || { command -v python >/dev/null 2>&1 && py_cmd="python"; }
           if [[ -n "${py_cmd}" ]]; then
-            "${py_cmd}" -c 'import json,sys; keys=("container","engine","host","port","database","user","password","databaseUrl","jdbcUrl"); print(json.dumps(dict(zip(keys, sys.argv[1:]))))' \
+            "${py_cmd}" -c 'import json,sys; keys=("container","engine","host","port","database","user","password","databaseUrl","jdbcUrl"); print(json.dumps(dict(zip(keys, sys.argv[1:])), separators=(",",":")))' \
               "${target}" "${engine_type}" "127.0.0.1" "${host_port}" "${db_name}" "${db_user}" "${disp_pass}" "${db_url}" "${jdbc_url}"
           else
             printf '{"container":"%s","engine":"%s","host":"127.0.0.1","port":"%s","database":"%s","user":"%s","password":"%s","databaseUrl":"%s","jdbcUrl":"%s"}\n' \
