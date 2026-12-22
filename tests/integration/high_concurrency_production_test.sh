@@ -134,7 +134,6 @@ test_concurrent_cli_inspection_load() {
 test_port_collision_race_condition() {
   # Launch 6 concurrent processes attempting to bind to the exact same host port
   local race_pids=()
-  local exit_codes=()
   local tmp_dir
   tmp_dir="$(mktemp -d)"
 

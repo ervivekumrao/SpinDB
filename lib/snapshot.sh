@@ -27,7 +27,7 @@ get_snapshot_dir() {
       sdir="/tmp/spindb-snapshots-${UID:-1000}"
     fi
   fi
-  mkdir -m 0700 -p "${sdir}" 2>/dev/null || true
+  (umask 077 && mkdir -p "${sdir}") 2>/dev/null || true
   chmod 0700 "${sdir}" 2>/dev/null || true
   echo "${sdir}"
 }

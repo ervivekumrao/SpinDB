@@ -44,6 +44,12 @@ class TestCatalogParity(unittest.TestCase):
     def test_every_catalog_engine_has_studio_driver_entry(self):
         for key in self.engines:
             self.assertIn(key, DRIVER_CATALOG, f"Engine '{key}' missing from studio/driver_catalog.py")
+            sha = DRIVER_CATALOG[key].get("sha256", "")
+            self.assertRegex(
+                sha,
+                r"^[0-9a-f]{64}$",
+                f"Engine '{key}' driver entry missing valid pinned 64-char sha256",
+            )
 
     def test_dockerfiles_obey_security_policies(self):
         for df in (PROJECT_ROOT / "Database").glob("*/Dockerfile"):

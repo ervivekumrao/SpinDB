@@ -89,7 +89,8 @@ test_studio_server_smoke_startup_and_api() {
   python3 "${server_bin}" --port "${test_port}" >"${log_tmp}" 2>&1 &
   py_pid=$!
 
-  # Clean up process on exit
+  # Clean up process on exit (intentional eager expansion of local variables)
+  # shellcheck disable=SC2064
   trap "kill -9 ${py_pid} 2>/dev/null || true; rm -f ${log_tmp} 2>/dev/null || true" EXIT
 
   # Wait up to 5s for server to listen

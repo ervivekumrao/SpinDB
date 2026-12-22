@@ -3,7 +3,7 @@
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
 echo "Waiting for DB2 engine to become available..."
-for i in $(seq 1 40); do
+for _ in $(seq 1 40); do
   if su - "${DB2INSTANCE}" -c "db2start" >/dev/null 2>&1 || su - "${DB2INSTANCE}" -c "db2 connect to ${DBNAME};" >/dev/null 2>&1; then
     break
   fi

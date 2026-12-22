@@ -42,10 +42,10 @@ check_socket_connectivity() {
 build_healthcheck_args() {
   local engine="$1"
   local internal_port="$2"
-  local user="${3:-}"
+  local _unused_user="${3:-}"
   local _unused_pass="${4:-}"
-  local dbname="${5:-}"
-  : "${_unused_pass}"
+  local _unused_dbname="${5:-}"
+  : "${_unused_user}" "${_unused_pass}" "${_unused_dbname}"
 
   local norm
   norm="$(normalize_engine_name "${engine}")"

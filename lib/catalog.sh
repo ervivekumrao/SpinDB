@@ -29,7 +29,6 @@ _ensure_catalog_loaded() {
 
   local py_cmd
   py_cmd="$(_catalog_python)"
-  local row
   while IFS=$'\t' read -r kind a b c; do
     case "${kind}" in
       E)
