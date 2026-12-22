@@ -30,7 +30,7 @@ test_help_advertises_all_lifecycle_subcommands() {
   assert_contains "${help_out}" "env" "Help missing 'env'"
   assert_contains "${help_out}" "versions" "Help missing 'versions'"
   assert_contains "${help_out}" "snapshot" "Help missing 'snapshot'"
-  assert_contains "${help_out}" "compose" "Help missing 'compose'"
+  assert_contains "${help_out}" "up|down" "Help missing 'up|down'"
   assert_contains "${help_out}" "seed" "Help missing 'seed'"
   assert_contains "${help_out}" "prune" "Help missing 'prune'"
 }

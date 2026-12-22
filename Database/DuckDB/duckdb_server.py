@@ -5,6 +5,7 @@
 
 import json
 import os
+import signal
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -103,6 +104,14 @@ class DuckDBHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     _init_database()
     server = ThreadedHTTPServer(("0.0.0.0", PORT), DuckDBHandler)
+    _stopping = threading.Event()
+
+    def _handle_sigterm(signum, frame):
+        if not _stopping.is_set():
+            _stopping.set()
+            threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

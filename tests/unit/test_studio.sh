@@ -207,9 +207,9 @@ test_studio_server_smoke_startup_and_api() {
   assert_contains "${index_html}" "openBookmarksModal()" "Index HTML missing Bookmarks button"
   assert_contains "${index_html}" "openImportDataModal()" "Index HTML missing Import CSV/JSON button"
 
-  # Test CSP header on index HTML
+  # Test CSP header on index HTML (GET headers; server does not define do_HEAD)
   local csp_header
-  csp_header="$(curl -s -I "http://127.0.0.1:${test_port}/" | grep -i '^Content-Security-Policy:' || true)"
+  csp_header="$(curl -s -D - -o /dev/null "http://127.0.0.1:${test_port}/" | grep -i '^Content-Security-Policy:' || true)"
   assert_contains "${csp_header}" "frame-ancestors 'none'" "Index HTML missing CSP header"
 
   # Stop server

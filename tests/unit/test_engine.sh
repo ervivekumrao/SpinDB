@@ -77,7 +77,7 @@ test_docker_fallback_simulation() {
   output="$(PATH="${tmp_bin}" "${PROJECT_ROOT}/bin/spinctl" --preflight 2>&1)"
   rm -rf "${tmp_bin}"
 
-  assert_contains "${output}" "Utilizing operational Docker runtime" "Did not trigger Docker fallback"
+  assert_contains "${output}" "Falling back to Docker engine." "Did not trigger Docker fallback"
   assert_contains "${output}" "apt-get install -y podman" "Missing install command in fallback warning"
 }
 

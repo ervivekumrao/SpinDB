@@ -26,18 +26,33 @@ run_test() {
 
   printf "  [TEST] %-55s " "${test_name}..."
   
-  # Run in subshell so test environment variables or exits don't contaminate
-  if ( ${test_fn} ) >/tmp/test_output.log 2>&1; then
+  # Run in subshell with errexit enabled (outside an `if` condition so Bash
+  # does not suppress `set -e` on non-final assertions inside test_fn).
+  local log_file="/tmp/test_output.$$.log"
+  local had_errexit=0
+  [[ $- == *e* ]] && had_errexit=1
+  local test_rc=0
+  set +e
+  (
+    set -eo pipefail
+    "${test_fn}"
+  ) >"${log_file}" 2>&1
+  test_rc=$?
+  if (( had_errexit )); then
+    set -e
+  fi
+
+  if (( test_rc == 0 )); then
     printf "${CLR_BOLD}${CLR_GREEN}[PASS]${CLR_RESET}\n"
     ((TESTS_PASSED+=1))
   else
     printf "${CLR_BOLD}${CLR_RED}[FAIL]${CLR_RESET}\n"
     ((TESTS_FAILED+=1))
     printf "    ${CLR_RED}--- Failure Output ---${CLR_RESET}\n"
-    sed 's/^/    /' /tmp/test_output.log
+    sed 's/^/    /' "${log_file}"
     printf "    ${CLR_RED}----------------------${CLR_RESET}\n"
   fi
-  rm -f /tmp/test_output.log
+  rm -f "${log_file}"
 }
 
 assert_equals() {

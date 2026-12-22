@@ -627,6 +627,7 @@ if [[ "${FORCE_REBUILD}" == "true" ]]; then
         timescaledb) local_build_ver="latest-pg16" ;;
         redis)       local_build_ver="7-alpine" ;;
         databricks)  local_build_ver="3.5.3" ;;
+        duckdb)      local_build_ver="3.12-slim" ;;
       esac
     fi
     log_info "Building local SpinDB image '${FULL_IMAGE_TAG}' from Database/${VENDOR_DIR}/Dockerfile (DB_VERSION=${local_build_ver})..."

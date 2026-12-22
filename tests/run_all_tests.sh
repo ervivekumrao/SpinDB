@@ -27,26 +27,26 @@ chmod +x "${SCRIPT_DIR}"/*.sh "${SCRIPT_DIR}"/unit/*.sh "${SCRIPT_DIR}"/integrat
 
 # 1. Lint and Static Syntax
 if ! "${SCRIPT_DIR}/lint.sh"; then
-  ((TOTAL_FAILURES++))
+  ((TOTAL_FAILURES+=1))
 fi
 
 # 2. Unit Tests
 for test_script in "${SCRIPT_DIR}"/unit/test_*.sh; do
   if ! "${test_script}"; then
-    ((TOTAL_FAILURES++))
+    ((TOTAL_FAILURES+=1))
   fi
 done
 
 # 3. Smoke Tests
 if ! "${SCRIPT_DIR}/smoke_test.sh"; then
-  ((TOTAL_FAILURES++))
+  ((TOTAL_FAILURES+=1))
 fi
 
 # 4. Enterprise Live Production Tests
 for test_script in "${SCRIPT_DIR}"/integration/*.sh; do
   if [[ -f "${test_script}" ]]; then
     if ! "${test_script}"; then
-      ((TOTAL_FAILURES++))
+      ((TOTAL_FAILURES+=1))
     fi
   fi
 done
