@@ -44,13 +44,13 @@ jobs:
         run: |
           python3 -m json.tool config/engine-catalog.json >/dev/null
           python3 - <<'PY'
-import json
-from pathlib import Path
-catalog = json.loads(Path("config/engine-catalog.json").read_text())
-engines = catalog["engines"]
-assert len(engines) == 16
-assert all(isinstance(v["defaultPort"], int) for v in engines.values())
-PY
+          import json
+          from pathlib import Path
+          catalog = json.loads(Path("config/engine-catalog.json").read_text())
+          engines = catalog["engines"]
+          assert len(engines) == 16
+          assert all(isinstance(v["defaultPort"], int) for v in engines.values())
+          PY
 
       - name: Verify SPDX license headers
         run: |

@@ -1976,13 +1976,17 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           row.innerHTML = `
             ${isFailed ? '<span style="font-size:0.8rem; margin-right:2px;">⚠️</span>' : '<span class="spinner-ring" style="width:12px; height:12px; border-width:2px; margin-right:4px;"></span>'}
             <span class="tree-icon">${getEngineIcon(p.engine)}</span>
-            <span class="tree-label" style="font-style:italic; color:${isFailed ? '#fca5a5' : '#7dd3fc'};" title="Click to view live container logs">${p.name}</span>
-            <span class="tree-engine-badge ${badgeClass}" style="font-size:0.68rem; padding:1px 6px;">${statusText}</span>
+            <span class="tree-label" style="font-style:italic; color:${isFailed ? '#fca5a5' : '#7dd3fc'};" title="Click to view live container logs">${escapeHtml(p.name)}</span>
+            <span class="tree-engine-badge ${escapeHtml(badgeClass)}" style="font-size:0.68rem; padding:1px 6px;">${statusText}</span>
             <div class="tree-row-actions" style="display:flex;">
-              <button class="tree-mini-btn" title="View Logs" onclick="event.stopPropagation(); openSpinLogsModal('${p.id}')">📜</button>
-              ${isFailed ? `<button class="tree-mini-btn" title="Dismiss" onclick="event.stopPropagation(); dismissSpinJob('${p.id}')">✕</button>` : ''}
+              <button class="tree-mini-btn" title="View Logs" data-act="logs">📜</button>
+              ${isFailed ? `<button class="tree-mini-btn" title="Dismiss" data-act="dismiss">✕</button>` : ''}
             </div>
           `;
+          const logsBtn = row.querySelector('[data-act="logs"]');
+          if (logsBtn) logsBtn.onclick = (e) => { e.stopPropagation(); openSpinLogsModal(p.id); };
+          const dismissBtn = row.querySelector('[data-act="dismiss"]');
+          if (dismissBtn) dismissBtn.onclick = (e) => { e.stopPropagation(); dismissSpinJob(p.id); };
           node.appendChild(row);
 
           const sub = document.createElement("div");
@@ -2034,21 +2038,32 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
         // Arrow only shown when DB is connected!
         const arrowHtml = isConnected
-          ? `<span class="tree-arrow ${isContainerExpanded ? 'expanded' : ''}" onclick="event.stopPropagation(); toggleContainerNode('${c.name}')">▶</span>`
+          ? `<span class="tree-arrow ${isContainerExpanded ? 'expanded' : ''}" data-act="toggle">▶</span>`
           : `<span class="tree-arrow" style="visibility:hidden; pointer-events:none;">▶</span>`;
+        const safeName = escapeHtml(c.name);
+        const safeDisplay = escapeHtml(c.displayName);
+        const safeEngine = escapeHtml(c.engine);
 
         row.innerHTML = `
           ${arrowHtml}
           <span class="tree-icon">${getEngineIcon(c.engine)}</span>
-          <span class="tree-label" title="${c.displayName} (${c.name})">${c.name}</span>
-          <span class="tree-engine-badge ${c.engine}">${c.engine}</span>
+          <span class="tree-label" title="${safeDisplay} (${safeName})">${safeName}</span>
+          <span class="tree-engine-badge ${safeEngine}">${safeEngine}</span>
           <div class="tree-row-actions">
-            <button class="tree-mini-btn" title="Open SQL Console for ${c.name}" onclick="event.stopPropagation(); openSqlConsoleFor('${c.name}')">⚡</button>
-            <button class="tree-mini-btn" title="Copy JDBC URL for ${c.name}" onclick="event.stopPropagation(); copyJdbcUrlFor('${c.name}')">📋</button>
-            <button class="tree-mini-btn" title="Restart ${c.name}" onclick="event.stopPropagation(); handleContainerAction('restart', '${c.name}')">🔄</button>
+            <button class="tree-mini-btn" title="Open SQL Console for ${safeName}" data-act="console">⚡</button>
+            <button class="tree-mini-btn" title="Copy JDBC URL for ${safeName}" data-act="copy-jdbc">📋</button>
+            <button class="tree-mini-btn" title="Restart ${safeName}" data-act="restart">🔄</button>
           </div>
           <span class="status-dot ${c.isRunning ? 'online' : ''}" title="${c.isRunning ? (isConnected ? 'Connected & Running' : 'Running (Click to connect)') : 'Stopped'}"></span>
         `;
+        const toggleArrow = row.querySelector('[data-act="toggle"]');
+        if (toggleArrow) toggleArrow.onclick = (e) => { e.stopPropagation(); toggleContainerNode(c.name); };
+        const consoleBtn = row.querySelector('[data-act="console"]');
+        if (consoleBtn) consoleBtn.onclick = (e) => { e.stopPropagation(); openSqlConsoleFor(c.name); };
+        const copyJdbcBtn = row.querySelector('[data-act="copy-jdbc"]');
+        if (copyJdbcBtn) copyJdbcBtn.onclick = (e) => { e.stopPropagation(); copyJdbcUrlFor(c.name); };
+        const restartBtn = row.querySelector('[data-act="restart"]');
+        if (restartBtn) restartBtn.onclick = (e) => { e.stopPropagation(); handleContainerAction('restart', c.name); };
         node.appendChild(row);
 
         // Children Container (Schemas)
@@ -2092,11 +2107,13 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
               };
 
               sRow.innerHTML = `
-                <span class="tree-arrow ${isSchemaExpanded ? 'expanded' : ''}" onclick="event.stopPropagation(); toggleSchemaNode('${c.name}', '${sName}')">▶</span>
+                <span class="tree-arrow ${isSchemaExpanded ? 'expanded' : ''}" data-act="toggle-schema">▶</span>
                 <span class="tree-icon">📁</span>
-                <span class="tree-label" style="font-weight:600; font-size:0.8rem;">${sName}</span>
+                <span class="tree-label" style="font-weight:600; font-size:0.8rem;">${escapeHtml(sName)}</span>
                 <span style="font-size:0.7rem; color:var(--text-muted);">(${sTables.length})</span>
               `;
+              const sToggle = sRow.querySelector('[data-act="toggle-schema"]');
+              if (sToggle) sToggle.onclick = (e) => { e.stopPropagation(); toggleSchemaNode(c.name, sName); };
               sNode.appendChild(sRow);
 
               // Schema Children (Tables)
@@ -2121,7 +2138,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
                 tRow.innerHTML = `
                   <span class="tree-arrow" style="visibility:hidden;">▶</span>
                   <span class="tree-icon">📄</span>
-                  <span class="tree-label" style="font-family:var(--font-mono); font-size:0.78rem;">${t.name}</span>
+                  <span class="tree-label" style="font-family:var(--font-mono); font-size:0.78rem;">${escapeHtml(t.name)}</span>
                   <span class="tree-badge" style="font-size:0.65rem;">${t.type === 'VIEW' ? 'VIEW' : 'TBL'}</span>
                 `;
                 sChildren.appendChild(tRow);
@@ -2445,11 +2462,11 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
           tr.innerHTML = `
             <td style="color:var(--text-muted); font-size:0.75rem;">${idx + 1}</td>
-            <td style="font-weight:600; font-family:var(--font-mono);">${col.column_name}</td>
-            <td><span class="type-badge">${col.data_type}</span></td>
+            <td style="font-weight:600; font-family:var(--font-mono);">${escapeHtml(col.column_name)}</td>
+            <td><span class="type-badge">${escapeHtml(col.data_type)}</span></td>
             <td>${isNullable ? '<span style="color:var(--text-muted)">YES</span>' : '<span style="color:var(--accent-yellow); font-weight:600;">NO</span>'}</td>
             <td>${isPrimary ? '<span class="key-badge">🔑 PRIMARY</span>' : '-'}</td>
-            <td style="font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary);">${col.column_default || '-'}</td>
+            <td style="font-family:var(--font-mono); font-size:0.8rem; color:var(--text-secondary);">${escapeHtml(col.column_default || '-')}</td>
           `;
           tbody.appendChild(tr);
         });
@@ -2483,7 +2500,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
       try {
         const [cRes, dRes] = await Promise.all([
-          fetch("/api/containers"),
+          fetch("/api/containers", { headers: getApiHeaders() }),
           fetch("/api/drivers")
         ]);
         const cData = await cRes.json();
@@ -2522,7 +2539,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     async function loadAllData(showToastMsg = false) {
       try {
         const [cRes, dRes] = await Promise.all([
-          fetch("/api/containers"),
+          fetch("/api/containers", { headers: getApiHeaders() }),
           fetch("/api/drivers")
         ]);
         if (!cRes.ok || !dRes.ok) return;
@@ -3017,7 +3034,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         if (state.gridSort.colIndex === i) {
           indicator = state.gridSort.direction === "asc" ? " ▲" : " ▼";
         }
-        th.innerHTML = `${col}<span class="sort-indicator">${indicator}</span>`;
+        th.innerHTML = `${escapeHtml(col)}<span class="sort-indicator">${indicator}</span>`;
         trHead.appendChild(th);
       });
       thead.appendChild(trHead);
@@ -3168,8 +3185,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           const badgeColor = item.status === "ok" ? "var(--accent-emerald)" : "var(--accent-red)";
           div.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:0.75rem;">
-              <span style="color:var(--accent-cyan); font-family:var(--font-mono);">${item.database} • ${item.timestamp}</span>
-              <span style="color:${badgeColor}; font-weight:600;">${item.status === "ok" ? `✔ ${item.rowCount} rows (${item.timeMs}ms)` : '✖ Error'}</span>
+              <span style="color:var(--accent-cyan); font-family:var(--font-mono);">${escapeHtml(item.database)} • ${escapeHtml(item.timestamp)}</span>
+              <span style="color:${badgeColor}; font-weight:600;">${item.status === "ok" ? `✔ ${escapeHtml(item.rowCount)} rows (${escapeHtml(item.timeMs)}ms)` : '✖ Error'}</span>
             </div>
             <div style="font-family:var(--font-mono); font-size:0.82rem; color:var(--text-primary); white-space:pre-wrap; max-height:60px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(item.query)}</div>
           `;
@@ -3250,10 +3267,10 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
         div.innerHTML = `
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span style="font-weight:600; font-size:0.85rem; color:var(--text-strong);">${s.name}</span>
-              <span style="font-size:0.72rem; padding:2px 6px; border-radius:4px; background:var(--bg-tertiary); color:var(--accent-cyan);">${s.category}</span>
+              <span style="font-weight:600; font-size:0.85rem; color:var(--text-strong);">${escapeHtml(s.name)}</span>
+              <span style="font-size:0.72rem; padding:2px 6px; border-radius:4px; background:var(--bg-tertiary); color:var(--accent-cyan);">${escapeHtml(s.category)}</span>
             </div>
-            <pre style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary); white-space:pre-wrap; margin:0; line-height:1.4;">${sqlFormatted}</pre>
+            <pre style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary); white-space:pre-wrap; margin:0; line-height:1.4;">${escapeHtml(sqlFormatted)}</pre>
           </div>
           <button class="btn-secondary" style="align-self:flex-end; font-size:0.75rem; padding:4px 10px;">Insert into Console ➔</button>
         `;
@@ -3480,7 +3497,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       }
       const c = state.selectedContainer;
       showToast(`Preparing SQL dump for '${c.name}'...`);
-      window.open(`/api/dump?container=${encodeURIComponent(c.name)}&engine=${encodeURIComponent(c.engine)}`, "_blank");
+      window.open(`/api/dump?container=${encodeURIComponent(c.name)}&engine=${encodeURIComponent(c.engine)}&token=${encodeURIComponent(window.__STUDIO_TOKEN__ || "")}`, "_blank");
     }
 
     function openScriptRunnerModal() {
@@ -3736,7 +3753,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       const majorSelect = document.getElementById("spin-major-version");
       const subSelect = document.getElementById("spin-sub-version");
       if (majorSelect) {
-        majorSelect.innerHTML = `<option value="latest">${engine} (latest)</option>`;
+        majorSelect.innerHTML = `<option value="latest">${escapeHtml(engine)} (latest)</option>`;
       }
       if (subSelect) {
         subSelect.innerHTML = `<option value="latest">latest</option><option value="__custom__">⚙️ Custom Tag...</option>`;
@@ -3774,7 +3791,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
 
       subSelect.innerHTML = "";
       if (!vdata || !vdata.subVersions) {
-        subSelect.innerHTML = `<option value="${major}">${major}</option><option value="__custom__">⚙️ Custom Tag...</option>`;
+        subSelect.innerHTML = `<option value="${escapeHtml(major)}">${escapeHtml(major)}</option><option value="__custom__">⚙️ Custom Tag...</option>`;
         return;
       }
 
@@ -4012,7 +4029,7 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
       const out = document.getElementById("container-logs-output");
       if (out) out.textContent = "Loading container logs...";
       try {
-        const res = await fetch(`/api/container-logs?container=${encodeURIComponent(state.selectedContainer.name)}&tail=200`);
+        const res = await fetch(`/api/container-logs?container=${encodeURIComponent(state.selectedContainer.name)}&tail=200`, { headers: getApiHeaders() });
         const data = await res.json();
         if (out) {
           if (data.status === "ok") {

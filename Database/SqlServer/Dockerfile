@@ -21,12 +21,7 @@ WORKDIR /var/custom
 COPY --chmod=0755 entrypoint.sh /var/custom/entrypoint.sh
 COPY --chmod=0644 setupDB.sql /var/custom/setupDB.sql
 
-#Update sql file with environment variable values so no need to update multiple places
-RUN sed -i -e "s/mssqldb/${MSSQL_DB}/g" /var/custom/setupDB.sql
-RUN sed -i -e "s/userid/${MSSQL_USER}/g" /var/custom/setupDB.sql
-RUN sed -i -e "s/P@55w0rd/${MSSQL_PASSWORD}/g" -e "s/userpass/${MSSQL_PASSWORD}/g" /var/custom/setupDB.sql
-RUN sed -i -e "s/userdata/${MSSQL_SCHEMA}/g" /var/custom/setupDB.sql
+# setupDB.sql is templated at container startup (not build time) to avoid baking secrets into image layers.
+ENTRYPOINT ["bash", "/var/custom/entrypoint.sh"]
 
-ENTRYPOINT ["bash", "-x", "/var/custom/entrypoint.sh"]
-
-HEALTHCHECK --interval=60s --timeout=15s --start-period=60s --retries=10 CMD if (ls /opt/mssql-tools/bin/sqlcmd >/dev/null 2>&1); then export SQLCMD_PATH=/opt/mssql-tools/bin/sqlcmd; else export SQLCMD_PATH=/opt/mssql-tools18/bin/sqlcmd; fi && (${SQLCMD_PATH} -S localhost -U sa -P ${MSSQL_SA_PASSWORD} -C -Q "SELECT 1" || exit 1)
+HEALTHCHECK --interval=60s --timeout=15s --start-period=60s --retries=10 CMD sh -c 'if [ -x /opt/mssql-tools/bin/sqlcmd ]; then SQLCMD_PATH=/opt/mssql-tools/bin/sqlcmd; else SQLCMD_PATH=/opt/mssql-tools18/bin/sqlcmd; fi; SQLCMDPASSWORD="${MSSQL_SA_PASSWORD}" "${SQLCMD_PATH}" -S localhost -U sa -C -Q "SELECT 1" || exit 1'

@@ -208,5 +208,5 @@ wait_for_container_health() {
 
   log_warn "Readiness probe timeout reached (${max_attempts}s, status: ${health_status}). Container is still running in background."
   printf "Inspect container output: %b%s logs %s%b\n" "${CLR_BOLD}" "${CONTAINER_ENGINE}" "${name}" "${CLR_RESET}"
-  return 0
+  return 2
 }

@@ -13,4 +13,4 @@ COPY --chmod=0755 entrypoint.sh /usr/local/bin/redis-custom-entrypoint.sh
 
 ENTRYPOINT ["/usr/local/bin/redis-custom-entrypoint.sh"]
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=5s --retries=5 CMD redis-cli -a "${REDIS_PASSWORD}" ping 2>/dev/null | grep -q PONG || redis-cli ping 2>/dev/null | grep -q PONG || exit 1
+HEALTHCHECK --interval=20s --timeout=5s --start-period=5s --retries=5 CMD sh -c 'if [ -n "${REDIS_PASSWORD:-}" ] && [ "${REDIS_PASSWORD}" != "REDIS_PASSWORD_VALUE" ]; then REDISCLI_AUTH="${REDIS_PASSWORD}" redis-cli ping 2>/dev/null; else redis-cli ping 2>/dev/null; fi | grep -q PONG || exit 1'
