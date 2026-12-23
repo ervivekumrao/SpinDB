@@ -53,14 +53,10 @@ try:
     from .security import (
         _ALLOWED_DRIVER_HOSTS,
         _SAFE_CONTAINER_NAME_RE,
-        _SAFE_FILENAME_RE,
-        _SAFE_SQL_IDENT_RE,
-        _SAFE_VERSION_TAG_RE,
         _STUDIO_CSP,
         _is_allowed_origin,
         _json_for_script,
         _redact_container,
-        _redact_jdbc_url,
         _sanitize_header_filename,
         _sql_escape_str,
         _validate_container_name,
@@ -75,14 +71,10 @@ except ImportError:
     from security import (
         _ALLOWED_DRIVER_HOSTS,
         _SAFE_CONTAINER_NAME_RE,
-        _SAFE_FILENAME_RE,
-        _SAFE_SQL_IDENT_RE,
-        _SAFE_VERSION_TAG_RE,
         _STUDIO_CSP,
         _is_allowed_origin,
         _json_for_script,
         _redact_container,
-        _redact_jdbc_url,
         _sanitize_header_filename,
         _sql_escape_str,
         _validate_container_name,
@@ -561,7 +553,7 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
                 lines = out.split("\n")
                 if lines:
                     columns = lines[0].split("\t")
-                    rows = [l.split("\t") for l in lines[1:] if l.strip()]
+                    rows = [line.split("\t") for line in lines[1:] if line.strip()]
             else:
                 columns = ["Result"]
                 rows = [["Query executed successfully."]]
@@ -584,7 +576,7 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
                 lines = fres.stdout.strip().split("\n")
                 if lines and lines[0]:
                     columns = lines[0].split("\t")
-                    rows = [l.split("\t") for l in lines[1:] if l.strip()]
+                    rows = [line.split("\t") for line in lines[1:] if line.strip()]
             else:
                 try:
                     ch_data = json.loads(res.stdout)
@@ -949,7 +941,7 @@ def get_table_ddl(engine_name, container_name, schema_name, table_name, db_info=
         if not cols:
             return f"-- Table '{schema_name}.{table_name}' not found or has no columns"
 
-        lines = [f"-- Table DDL: {schema_name}.{table_name}", f"-- Reconstructed by SpinDB Web Studio\n"]
+        lines = [f"-- Table DDL: {schema_name}.{table_name}", "-- Reconstructed by SpinDB Web Studio\n"]
         lines.append(f"CREATE TABLE {schema_name}.{table_name} (")
         col_defs = []
         pk_cols = []
@@ -1117,7 +1109,7 @@ def dump_database(engine_name, container_name, db_info=None):
 
     tables = get_schema_tables(engine_name, container_name, db_info)
     fallback_lines = [
-        f"-- SpinDB Studio Database Export",
+        "-- SpinDB Studio Database Export",
         f"-- Container: {container_name} ({engine_name})",
         f"-- Database: {database}",
         f"-- Export Date: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}",
@@ -1304,7 +1296,7 @@ def get_container_logs(container_name, tail=200, db_info=None):
             [runtime, "logs", "--tail", str(tail_n), container_name],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=8
         )
-        lines = [ANSI_ESCAPE.sub("", l) for l in (res.stdout or "").splitlines()]
+        lines = [ANSI_ESCAPE.sub("", line) for line in (res.stdout or "").splitlines()]
         if res.returncode != 0 and not lines:
             return {"status": "error", "message": f"Failed to fetch logs for '{container_name}'."}
         return {"status": "ok", "container": container_name, "logs": lines}
@@ -2055,7 +2047,7 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
                             job_record["lastLog"] = "Database container successfully started and healthy."
                         else:
                             job_record["status"] = "failed"
-                            err_candidates = [l for l in job_record["logs"] if "error" in l.lower() or "fail" in l.lower()]
+                            err_candidates = [line for line in job_record["logs"] if "error" in line.lower() or "fail" in line.lower()]
                             job_record["error"] = err_candidates[-1] if err_candidates else (job_record["logs"][-1] if job_record["logs"] else f"Exited with code {rc}")
                     invalidate_containers_cache()
                 except Exception as ex:

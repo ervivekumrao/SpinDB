@@ -3,7 +3,6 @@
 """Architecture fitness tests enforcing catalog, Dockerfile, and Studio parity."""
 
 import json
-import re
 import sys
 import unittest
 from pathlib import Path
