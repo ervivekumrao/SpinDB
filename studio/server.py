@@ -70,6 +70,7 @@ try:
         detect_destructive_sql,
     )
     from .driver_catalog import DRIVER_CATALOG
+    from .engines import build_fk_graph_query, parse_delimited_rows, parse_jdbc_url
 except ImportError:
     from security import (
         _ALLOWED_DRIVER_HOSTS,
@@ -91,6 +92,7 @@ except ImportError:
         detect_destructive_sql,
     )
     from driver_catalog import DRIVER_CATALOG
+    from engines import build_fk_graph_query, parse_delimited_rows, parse_jdbc_url
 
 
 def load_properties():
@@ -252,8 +254,6 @@ def get_running_containers(engine=None, force_refresh=False):
                 # Normalize engine
                 if engine_type in ("postgresql",):
                     engine_type = "postgres"
-                elif engine_type in ("valkey",):
-                    engine_type = "redis"
                 elif engine_type in ("timescale",):
                     engine_type = "timescaledb"
                 else:
@@ -349,6 +349,10 @@ def get_running_containers(engine=None, force_refresh=False):
                 )
 
                 is_running = "Up" in cstatus or "running" in cstatus.lower()
+                project_match = re.search(r"spindb\.project=([^,\s]+)", clabels)
+                ttl_match = re.search(r"spindb\.ttl=([^,\s]+)", clabels)
+                exp_match = re.search(r"spindb\.expires_at=(\d+)", clabels)
+                tls_enabled = "spindb.tls=true" in clabels
 
                 containers.append({
                     "id": cid,
@@ -367,6 +371,10 @@ def get_running_containers(engine=None, force_refresh=False):
                     "driverClass": driver_class,
                     "jdbcUrl": jdbc_url,
                     "isSpinDB": is_spindb,
+                    "project": project_match.group(1) if project_match else "",
+                    "ttl": ttl_match.group(1) if ttl_match else "",
+                    "expiresAt": int(exp_match.group(1)) if exp_match else 0,
+                    "tls": tls_enabled,
                 })
         except Exception as e:
             sys.stderr.write(f"[WARN] Error discovering containers on {runtime}: {e}\n")
@@ -604,21 +612,17 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
             if res.returncode != 0:
                 return {"status": "error", "message": res.stderr.strip() or res.stdout.strip()}
-            lines = [l.strip() for l in res.stdout.strip().split("\n") if l.strip() and not l.startswith("---")]
-            if lines:
-                columns = [c.strip() for c in lines[0].split(",")]
-                rows = [[c.strip() for c in l.split(",")] for l in lines[1:] if not l.startswith("(")]
-            else:
-                columns = ["Result"]
-                rows = [["Query executed successfully."]]
+            lines = [ln for ln in res.stdout.strip().split("\n") if ln.strip() and not ln.strip().startswith("---") and not ln.strip().startswith("(")]
+            columns, rows = parse_delimited_rows("\n".join(lines), delimiter=",")
 
-        elif engine_name == "redis":
+        elif engine_name in ("redis", "valkey"):
             try:
                 redis_args = shlex.split(query)
             except ValueError:
                 redis_args = query.split()
+            cli_bin = "valkey-cli" if engine_name == "valkey" else "redis-cli"
             env_args = ["-e", f"REDISCLI_AUTH={password}"] if password and password != "REDIS_PASSWORD_VALUE" else []
-            cmd = [container_engine, "exec", *env_args, container_name, "redis-cli", *redis_args]
+            cmd = [container_engine, "exec", *env_args, container_name, cli_bin, *redis_args]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
             if res.returncode != 0:
                 return {"status": "error", "message": res.stderr.strip() or res.stdout.strip()}
@@ -715,6 +719,39 @@ def execute_database_query(engine_name, container_name, query, db_info=None):
             columns = data.get("columns", ["Result"])
             rows = data.get("rows", [])
 
+        elif engine_name == "libsql":
+            host = (db_info.get("host") if db_info else None) or "127.0.0.1"
+            port = (db_info.get("port") if db_info else None) or "8089"
+            url = f"http://{host}:{port}/v2/pipeline"
+            req_body = json.dumps({
+                "requests": [
+                    {"type": "execute", "stmt": {"sql": query}},
+                    {"type": "close"},
+                ]
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=req_body,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as err:
+                return {"status": "error", "message": str(err)}
+            results = data.get("results") or []
+            if not results or results[0].get("type") == "error":
+                err_msg = (results[0].get("error", {}).get("message") if results else None) or "libSQL query failed."
+                return {"status": "error", "message": err_msg}
+            exec_res = results[0].get("response", {}).get("result", {})
+            cols = exec_res.get("cols") or []
+            raw_rows = exec_res.get("rows") or []
+            columns = [c.get("name", f"col_{i}") for i, c in enumerate(cols)] or ["Result"]
+            rows = [[cell.get("value") if isinstance(cell, dict) else cell for cell in r] for r in raw_rows]
+            if not cols and not raw_rows:
+                rows = [["Query executed successfully."]]
+
         else:
             return {"status": "error", "message": f"Query execution for '{engine_name}' is not supported yet."}
 
@@ -764,8 +801,12 @@ def get_schema_tables(engine_name, container_name, db_info=None):
         """
     elif engine_name == "mongodb":
         q = "db.getCollectionNames()"
-    elif engine_name == "redis":
+    elif engine_name in ("redis", "valkey"):
         q = "KEYS *"
+    elif engine_name == "duckdb":
+        q = "SELECT table_schema, table_name, table_type FROM information_schema.tables ORDER BY table_schema, table_name;"
+    elif engine_name == "libsql":
+        q = "SELECT 'main' AS table_schema, name AS table_name, type AS table_type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name;"
     elif engine_name == "oracle":
         q = "SELECT owner AS table_schema, table_name, 'TABLE' AS table_type FROM all_tables WHERE owner NOT IN ('SYS','SYSTEM','XDB','MDSYS','CTXSYS','AUDSYS','GSMADMIN_INTERNAL') ORDER BY table_name"
     else:
@@ -1141,46 +1182,6 @@ def execute_multi_script(engine_name, container_name, script, db_info=None):
         return {"status": "error", "message": f"Execution error: {e}"}
 
 
-def parse_jdbc_url(url):
-    """Parses host, port, database, and query parameters from a JDBC or native URL."""
-    clean = (url or "").strip()
-    if not clean:
-        return {}
-
-    # Strip jdbc: prefix
-    if clean.startswith("jdbc:"):
-        clean = clean[5:]
-
-    # SQLServer format: sqlserver://HOST:PORT;databaseName=DB;...
-    if clean.startswith("sqlserver://"):
-        m = re.search(r"sqlserver://([^:;/]+)(?::(\d+))?(?:;databaseName=([^;]+))?", clean)
-        if m:
-            return {
-                "engine": "mssql",
-                "host": m.group(1),
-                "port": m.group(2) or "1433",
-                "database": m.group(3) or "mssql"
-            }
-
-    # Standard URL: proto://[user:pass@]host[:port]/database[?query]
-    if "://" in clean:
-        scheme, rest = clean.split("://", 1)
-        parsed = urllib.parse.urlparse("scheme://" + rest)
-        db = parsed.path.lstrip("/")
-        if "?" in db:
-            db = db.split("?")[0]
-        return {
-            "engine": scheme,
-            "host": parsed.hostname or "127.0.0.1",
-            "port": str(parsed.port) if parsed.port else "",
-            "database": db,
-            "user": parsed.username or "",
-            "password": parsed.password or "",
-            "query": parsed.query
-        }
-    return {}
-
-
 def test_database_connection(container_name, engine_name, jdbc_url, user=None, password=None, db_info=None):
     """Attempts connection and runs a verification probe query, returning detailed diagnostics."""
     parsed = parse_jdbc_url(jdbc_url)
@@ -1426,12 +1427,11 @@ def import_table_data(engine_name, container_name, schema_name, table_name, fmt,
 
 
 STUDIO_HTML_FILE = SCRIPT_DIR / "static" / "studio.html"
-FALLBACK_HTML_FILE = PROJECT_ROOT / "lib" / "studio.html"
 
 
 def get_studio_html():
-    """Loads studio HTML from static/studio.html with fallback."""
-    for html_path in [STUDIO_HTML_FILE, SCRIPT_DIR / "studio.html", FALLBACK_HTML_FILE]:
+    """Loads studio HTML from static/studio.html."""
+    for html_path in (STUDIO_HTML_FILE, SCRIPT_DIR / "studio.html"):
         if html_path.exists():
             with open(html_path, "r", encoding="utf-8") as f:
                 return f.read()
@@ -1584,6 +1584,32 @@ class SpinDBStudioHandler(BaseHTTPRequestHandler):
         if path == "/api/stats":
             stats = get_container_stats()
             self.send_json({"status": "ok", "stats": stats})
+            return
+
+        if path == "/api/er-diagram":
+            cname = query_params.get("container", [""])[0]
+            engine = query_params.get("engine", ["postgres"])[0]
+            try:
+                cname = _validate_container_name(cname) if cname else ""
+                containers = get_running_containers()
+                db_info = next((c for c in containers if c["name"] == cname), None)
+                tables = get_schema_tables(engine, cname, db_info) if cname else []
+                fk_query = build_fk_graph_query(engine)
+                edges = []
+                if cname and fk_query:
+                    res = execute_database_query(engine, cname, fk_query, db_info)
+                    if res.get("status") == "ok":
+                        for row in res.get("rows", []):
+                            if len(row) >= 4 and row[2]:
+                                edges.append({
+                                    "fromTable": str(row[0]),
+                                    "fromColumn": str(row[1]),
+                                    "toTable": str(row[2]),
+                                    "toColumn": str(row[3]),
+                                })
+                self.send_json({"status": "ok", "tables": tables, "edges": edges})
+            except ValueError as ve:
+                self.send_json({"status": "error", "message": str(ve)}, status_code=400)
             return
 
         if path == "/api/container-logs":

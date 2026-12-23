@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "studio"))
 
 import server as studio  # noqa: E402
@@ -242,6 +243,80 @@ class TestStudioHttpAuthAndValidation(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         self.assertIn("Safe Mode", body)
+
+
+class TestEnginesAndMcpServer(unittest.TestCase):
+    def test_parsers_delimited_and_json_lines(self):
+        from studio.engines import build_fk_graph_query, parse_delimited_rows, parse_json_lines
+
+        cols, rows = parse_delimited_rows('id,name\n1,"Alice, A."\n2,Bob\n')
+        self.assertEqual(cols, ["id", "name"])
+        self.assertEqual(rows, [["1", "Alice, A."], ["2", "Bob"]])
+
+        jcols, jrows = parse_json_lines('{"a": 1, "b": "x"}\n{"a": 2, "c": true}\n')
+        self.assertEqual(jcols, ["a", "b", "c"])
+        self.assertEqual(jrows, [[1, "x", ""], [2, "", True]])
+
+        self.assertIn("FOREIGN KEY", build_fk_graph_query("postgres"))
+        self.assertIn("KEY_COLUMN_USAGE", build_fk_graph_query("mysql"))
+        self.assertIn("sys.foreign_keys", build_fk_graph_query("mssql"))
+        self.assertEqual(build_fk_graph_query("redis"), "")
+
+    def test_er_diagram_endpoint(self):
+        httpd = studio.ReusableHTTPServer(("127.0.0.1", 0), studio.SpinDBStudioHandler)
+        httpd.target_container = None
+        httpd.auth_token = "unit-test-token-123456"
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            sample_c = [{"name": "pg-er", "engine": "postgres", "password": "secret", "jdbcUrl": ""}]
+            sample_t = [{"schema": "public", "name": "orders", "type": "BASE TABLE"}]
+            sample_fk = {"status": "ok", "columns": ["from_table", "from_column", "to_table", "to_column"], "rows": [["public.orders", "user_id", "public.users", "id"]]}
+            with mock.patch.object(studio, "get_running_containers", return_value=sample_c), \
+                 mock.patch.object(studio, "get_schema_tables", return_value=sample_t), \
+                 mock.patch.object(studio, "execute_database_query", return_value=sample_fk):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/er-diagram?container=pg-er&engine=postgres", timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(data["status"], "ok")
+            self.assertEqual(len(data["tables"]), 1)
+            self.assertEqual(data["edges"][0]["toTable"], "public.users")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=3)
+
+    def test_mcp_server_handshake_and_readonly_guard(self):
+        from studio import mcp_server
+
+        init_resp = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "spindb-mcp")
+
+        self.assertIsNone(mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+        list_resp = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        tool_names = [t["name"] for t in list_resp["result"]["tools"]]
+        self.assertIn("spindb_query_readonly", tool_names)
+        self.assertIn("spindb_er_diagram", tool_names)
+
+        blocked_resp = mcp_server.handle_jsonrpc_message({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "spindb_query_readonly", "arguments": {"container": "pg-5432", "query": "DROP TABLE users;"}},
+        })
+        self.assertTrue(blocked_resp["result"]["isError"])
+        self.assertIn("Read-only guard rejected", blocked_resp["result"]["content"][0]["text"])
+
+        with mock.patch.object(mcp_server, "get_running_containers", return_value=[{"name": "pg-5432", "engine": "postgres", "password": "pw", "jdbcUrl": "jdbc:postgresql://127.0.0.1:5432/db?password=pw"}]):
+            list_c = mcp_server.handle_jsonrpc_message({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "spindb_list_containers", "arguments": {}},
+            })
+        self.assertFalse(list_c["result"]["isError"])
+        self.assertNotIn('"password": "pw"', list_c["result"]["content"][0]["text"])
 
 
 if __name__ == "__main__":

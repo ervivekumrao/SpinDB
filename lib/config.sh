@@ -95,10 +95,8 @@ get_property() {
   local override_file=""
   override_file="$(find_override_properties_file 2>/dev/null || true)"
   if [[ -n "${override_file}" ]]; then
-    local val
-    val="$(_extract_property_from_file "${key}" "${override_file}")"
-    if [[ -n "${val}" ]]; then
-      printf '%s\n' "${val}"
+    if awk -F '=' -v k="${key}" '$1 == k { found=1; exit } END { exit !found }' "${override_file}"; then
+      _extract_property_from_file "${key}" "${override_file}"
       return 0
     fi
   fi

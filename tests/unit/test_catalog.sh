@@ -15,10 +15,10 @@ source "${PROJECT_ROOT}/lib/port.sh"
 test_suite_start "Engine Catalog Subsystem"
 
 test_catalog_has_all_supported_engines() {
-  local expected=(mysql mariadb postgres pgvector postgis timescaledb mssql oracle mongodb db2 redis clickhouse cockroach snowflake duckdb databricks)
+  local expected=(mysql mariadb postgres pgvector postgis timescaledb mssql oracle mongodb db2 redis valkey libsql clickhouse cockroach snowflake duckdb databricks)
   local count
   count="$(list_catalog_engines | wc -l)"
-  assert_equals "16" "${count}" "Catalog should contain exactly 16 engines"
+  assert_equals "18" "${count}" "Catalog should contain exactly 18 engines"
   for engine in "${expected[@]}"; do
     assert_contains "$(list_catalog_engines)" "${engine}" "Catalog missing ${engine}"
   done

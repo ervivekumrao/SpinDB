@@ -24,7 +24,9 @@ normalize_engine_name() {
     oracle) echo "oracle" ;;
     mongodb|mongo) echo "mongodb" ;;
     db2|ibmdb2) echo "db2" ;;
-    redis|valkey) echo "redis" ;;
+    redis) echo "redis" ;;
+    valkey) echo "valkey" ;;
+    libsql|sqld|turso) echo "libsql" ;;
     clickhouse) echo "clickhouse" ;;
     cockroach|cockroachdb) echo "cockroach" ;;
     snowflake) echo "snowflake" ;;
@@ -51,7 +53,9 @@ get_default_port_for_engine() {
     mssql|"sql server"|sqlserver) echo 1433 ;;
     oracle) echo 1521 ;;
     mongodb|mongo) echo 27017 ;;
-    redis|valkey) echo 6379 ;;
+    redis) echo 6379 ;;
+    valkey) echo 6380 ;;
+    libsql|sqld|turso) echo 8089 ;;
     clickhouse) echo 8123 ;;
     cockroach|cockroachdb) echo 26257 ;;
     snowflake) echo 8080 ;;

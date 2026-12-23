@@ -139,6 +139,10 @@
           return "🐘";
         case "redis":
           return "🔴";
+        case "valkey":
+          return "🔑";
+        case "libsql":
+          return "🪶";
         case "mysql":
         case "mariadb":
           return "🐬";
@@ -297,12 +301,20 @@
         const safeName = escapeHtml(c.name);
         const safeDisplay = escapeHtml(c.displayName);
         const safeEngine = escapeHtml(c.engine);
+        const metaPills = [];
+        if (c.project) {
+          metaPills.push(`<span class="tree-meta-pill" title="Project">${escapeHtml(c.project)}</span>`);
+        }
+        if (c.ttl) {
+          metaPills.push(`<span class="tree-meta-pill" title="TTL">${escapeHtml(c.ttl)}</span>`);
+        }
 
         row.innerHTML = `
           ${arrowHtml}
           <span class="tree-icon">${getEngineIcon(c.engine)}</span>
           <span class="tree-label" title="${safeDisplay} (${safeName})">${safeName}</span>
           <span class="tree-engine-badge ${safeEngine}">${safeEngine}</span>
+          ${metaPills.join("")}
           <div class="tree-row-actions">
             <button class="tree-mini-btn" title="Open SQL Console for ${safeName}" data-act="console">⚡</button>
             <button class="tree-mini-btn" title="Copy JDBC URL for ${safeName}" data-act="copy-jdbc">📋</button>
@@ -2528,3 +2540,296 @@ docker exec -it ${c ? c.name : 'container'} psql -U ${user} -d ${db}`;
         el.checked = false;
       }
     })();
+
+    // --- ER Diagram Modal ---
+    async function openErDiagramModal() {
+      const c = state.selectedContainer;
+      if (!c) {
+        showToast("Select a running database first.", true);
+        return;
+      }
+      const modal = document.getElementById("er-diagram-modal");
+      const titleEl = document.getElementById("er-target-container");
+      const contentEl = document.getElementById("er-diagram-content");
+      if (!modal || !contentEl) return;
+      if (titleEl) titleEl.textContent = c.name;
+      contentEl.textContent = "Loading schema & foreign-key relationships...";
+      modal.classList.add("show");
+
+      try {
+        const url = `/api/er-diagram?container=${encodeURIComponent(c.name)}&engine=${encodeURIComponent(c.engine)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        contentEl.innerHTML = "";
+        if (data.status !== "ok") {
+          contentEl.textContent = data.message || "Unable to load ER diagram.";
+          return;
+        }
+        const tables = data.tables || [];
+        const edges = data.edges || [];
+
+        const summary = document.createElement("div");
+        summary.style.cssText = "font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;";
+        summary.textContent = `${tables.length} table(s), ${edges.length} foreign-key relationship(s)`;
+        contentEl.appendChild(summary);
+
+        if (tables.length > 0) {
+          const tableGrid = document.createElement("div");
+          tableGrid.style.cssText = "display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;";
+          tables.forEach(t => {
+            const chip = document.createElement("span");
+            chip.className = "sql-ac-chip";
+            chip.textContent = t.schema && t.schema !== "default" ? `${t.schema}.${t.name}` : t.name;
+            tableGrid.appendChild(chip);
+          });
+          contentEl.appendChild(tableGrid);
+        }
+
+        if (edges.length === 0) {
+          const none = document.createElement("div");
+          none.style.cssText = "font-size:0.8rem; color:var(--text-muted); padding:10px 0;";
+          none.textContent = "No foreign-key relationships detected for this engine/schema.";
+          contentEl.appendChild(none);
+          return;
+        }
+
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        const rowH = 38;
+        svg.setAttribute("width", "100%");
+        svg.setAttribute("viewBox", `0 0 640 ${Math.max(edges.length * rowH + 20, 60)}`);
+        svg.style.cssText = "display:block; margin-bottom:12px;";
+        edges.forEach((edge, idx) => {
+          const y = 26 + idx * rowH;
+          const line = document.createElementNS(svgNS, "line");
+          line.setAttribute("x1", "220");
+          line.setAttribute("y1", String(y));
+          line.setAttribute("x2", "420");
+          line.setAttribute("y2", String(y));
+          line.setAttribute("stroke", "#38bdf8");
+          line.setAttribute("stroke-width", "1.5");
+          svg.appendChild(line);
+
+          const leftTxt = document.createElementNS(svgNS, "text");
+          leftTxt.setAttribute("x", "210");
+          leftTxt.setAttribute("y", String(y + 4));
+          leftTxt.setAttribute("text-anchor", "end");
+          leftTxt.setAttribute("fill", "#e2e8f0");
+          leftTxt.setAttribute("font-size", "11");
+          leftTxt.textContent = `${edge.fromTable}.${edge.fromColumn}`;
+          svg.appendChild(leftTxt);
+
+          const rightTxt = document.createElementNS(svgNS, "text");
+          rightTxt.setAttribute("x", "430");
+          rightTxt.setAttribute("y", String(y + 4));
+          rightTxt.setAttribute("fill", "#10b981");
+          rightTxt.setAttribute("font-size", "11");
+          rightTxt.textContent = `${edge.toTable}.${edge.toColumn}`;
+          svg.appendChild(rightTxt);
+        });
+        contentEl.appendChild(svg);
+
+        edges.forEach(edge => {
+          const row = document.createElement("div");
+          row.className = "er-edge-row";
+          row.textContent = `${edge.fromTable}.${edge.fromColumn}  →  ${edge.toTable}.${edge.toColumn}`;
+          contentEl.appendChild(row);
+        });
+      } catch (err) {
+        contentEl.textContent = `ER diagram error: ${err.message}`;
+      }
+    }
+
+    function closeErDiagramModal() {
+      const modal = document.getElementById("er-diagram-modal");
+      if (modal) modal.classList.remove("show");
+    }
+
+    // --- SQL Autocomplete Bar ---
+    const SQL_KEYWORDS = [
+      "SELECT", "FROM", "WHERE", "JOIN", "LEFT JOIN", "INNER JOIN", "GROUP BY",
+      "ORDER BY", "LIMIT", "OFFSET", "INSERT INTO", "UPDATE", "DELETE FROM",
+      "CREATE TABLE", "ALTER TABLE", "EXPLAIN", "COUNT(*)", "DISTINCT", "HAVING"
+    ];
+
+    function updateSqlAutocomplete(forceShow = false) {
+      const editor = document.getElementById("sql-editor");
+      const bar = document.getElementById("sql-autocomplete-bar");
+      if (!editor || !bar) return;
+
+      const pos = editor.selectionStart || 0;
+      const before = editor.value.slice(0, pos);
+      const match = before.match(/([A-Za-z_][A-Za-z0-9_.]*)$/);
+      const prefix = match ? match[1].toLowerCase() : "";
+
+      if (!forceShow && prefix.length < 2) {
+        bar.style.display = "none";
+        return;
+      }
+
+      const tableNames = [];
+      if (state.selectedContainer && state.treeSchemas[state.selectedContainer.name]) {
+        state.treeSchemas[state.selectedContainer.name].forEach(t => {
+          if (t.name) tableNames.push(t.name);
+          if (t.schema && t.schema !== "default" && t.name) tableNames.push(`${t.schema}.${t.name}`);
+        });
+      }
+
+      const pool = Array.from(new Set([...tableNames, ...SQL_KEYWORDS]));
+      const hits = pool.filter(item => !prefix || item.toLowerCase().startsWith(prefix)).slice(0, 12);
+      if (hits.length === 0) {
+        bar.style.display = "none";
+        return;
+      }
+
+      bar.innerHTML = "";
+      hits.forEach(token => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "sql-ac-chip";
+        chip.textContent = token;
+        chip.onclick = () => {
+          const curPos = editor.selectionStart || editor.value.length;
+          const head = editor.value.slice(0, curPos);
+          const tail = editor.value.slice(curPos);
+          const replaced = head.replace(/([A-Za-z_][A-Za-z0-9_.]*)$/, token);
+          editor.value = (replaced === head ? head + token : replaced) + " " + tail;
+          editor.focus();
+          bar.style.display = "none";
+        };
+        bar.appendChild(chip);
+      });
+      bar.style.display = "flex";
+    }
+
+    (function initSqlAutocomplete() {
+      const editor = document.getElementById("sql-editor");
+      if (!editor) return;
+      editor.addEventListener("input", () => updateSqlAutocomplete(false));
+      editor.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.code === "Space") {
+          e.preventDefault();
+          updateSqlAutocomplete(true);
+        } else if (e.key === "Escape") {
+          const bar = document.getElementById("sql-autocomplete-bar");
+          if (bar) bar.style.display = "none";
+        }
+      });
+    })();
+
+    // --- Saved Workspaces (localStorage) ---
+    const WORKSPACES_KEY = "spindb_studio_workspaces_v1";
+
+    function loadSavedWorkspaces() {
+      try {
+        const raw = localStorage.getItem(WORKSPACES_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_err) {
+        return [];
+      }
+    }
+
+    function persistWorkspaces(list) {
+      try {
+        localStorage.setItem(WORKSPACES_KEY, JSON.stringify(list));
+      } catch (_err) {
+        showToast("Unable to save workspace to localStorage", true);
+      }
+    }
+
+    function renderWorkspacesList() {
+      const listEl = document.getElementById("workspaces-list");
+      if (!listEl) return;
+      const items = loadSavedWorkspaces();
+      listEl.innerHTML = "";
+      if (items.length === 0) {
+        listEl.textContent = "No saved workspaces yet.";
+        return;
+      }
+      items.forEach((ws, idx) => {
+        const row = document.createElement("div");
+        row.className = "workspace-row";
+
+        const meta = document.createElement("div");
+        const title = document.createElement("div");
+        title.style.fontWeight = "600";
+        title.textContent = ws.name;
+        const sub = document.createElement("div");
+        sub.style.cssText = "font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono);";
+        sub.textContent = `Container: ${ws.container || "none"} · Filter: "${ws.treeFilter || ""}" · Tabs: ${(ws.tabs || []).length}`;
+        meta.appendChild(title);
+        meta.appendChild(sub);
+
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex; gap:6px;";
+        const loadBtn = document.createElement("button");
+        loadBtn.className = "btn-secondary";
+        loadBtn.textContent = "Load";
+        loadBtn.onclick = () => {
+          const filterInput = document.getElementById("tree-search");
+          state.treeFilter = ws.treeFilter || "";
+          if (filterInput) filterInput.value = state.treeFilter;
+          if (Array.isArray(ws.tabs) && ws.tabs.length > 0 && typeof renderConsoleTabs === "function") {
+            state.consoleTabs = ws.tabs;
+            renderConsoleTabs();
+          }
+          if (ws.container) {
+            const match = (state.containers || []).find(c => c.name === ws.container);
+            if (match && typeof connectAndSelectDatabase === "function") {
+              connectAndSelectDatabase(match);
+            }
+          }
+          renderTree();
+          closeWorkspacesModal();
+          showToast(`Loaded workspace '${ws.name}'`);
+        };
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = () => {
+          const next = loadSavedWorkspaces().filter((_x, i) => i !== idx);
+          persistWorkspaces(next);
+          renderWorkspacesList();
+        };
+        actions.appendChild(loadBtn);
+        actions.appendChild(delBtn);
+
+        row.appendChild(meta);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    function openWorkspacesModal() {
+      const modal = document.getElementById("workspaces-modal");
+      if (!modal) return;
+      renderWorkspacesList();
+      modal.classList.add("show");
+    }
+
+    function closeWorkspacesModal() {
+      const modal = document.getElementById("workspaces-modal");
+      if (modal) modal.classList.remove("show");
+    }
+
+    function saveCurrentWorkspace() {
+      const input = document.getElementById("workspace-name-input");
+      const name = (input ? input.value : "").trim();
+      if (!name) {
+        showToast("Enter a workspace name.", true);
+        return;
+      }
+      const list = loadSavedWorkspaces().filter(ws => ws.name !== name);
+      list.unshift({
+        name,
+        container: state.selectedContainer ? state.selectedContainer.name : "",
+        treeFilter: state.treeFilter || "",
+        tabs: Array.isArray(state.consoleTabs) ? state.consoleTabs.slice(0, 10) : [],
+        savedAt: new Date().toISOString(),
+      });
+      persistWorkspaces(list.slice(0, 20));
+      if (input) input.value = "";
+      renderWorkspacesList();
+      showToast(`Saved workspace '${name}'`);
+    }

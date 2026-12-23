@@ -49,6 +49,9 @@ FORCE_REBUILD=false
 PREFLIGHT_ONLY=false
 ENABLE_HEALTHCHECK=true
 RANDOM_PASSWORD=false
+PASSWORD_FILE=""
+ENABLE_TLS=false
+CUSTOM_HEALTHCHECK_CMD=""
 
 require_arg() {
   if [[ "$2" -lt 2 ]]; then
@@ -108,11 +111,13 @@ ${CLR_BOLD}DATABASE & CACHE ENGINES (-t, --database-type):${CLR_RESET}
   * oracle        - Oracle Autonomous Database Free (Default port: 1521)
   * mongodb       - MongoDB Document NoSQL Database (Default port: 27017)
   * db2           - IBM DB2 Enterprise Database (Default port: 50000)
-  * redis         - Redis / Valkey In-Memory Key-Value & Cache (Default port: 6379)
+  * redis         - Redis In-Memory Key-Value & Cache (Default port: 6379)
+  * valkey        - Valkey Open-Source Key-Value & Cache (Default port: 6380)
   * clickhouse    - ClickHouse Columnar OLAP Analytics Database (Default port: 8123, Native: 9000)
   * cockroach     - CockroachDB Distributed SQL Database (Default port: 26257, Web UI: 8080)
   * snowflake     - Snowflake Local Emulator with DuckDB Engine (Default port: 8080)
   * duckdb        - DuckDB Analytical SQL Engine & HTTP Server (Default port: 8088)
+  * libsql        - libSQL / Turso SQLite HTTP Server (Default port: 8089)
   * databricks    - Databricks Local Engine: Apache Spark + Delta Lake (Default port: 10000, UI: 4040)
 
 ${CLR_BOLD}OPTIONS:${CLR_RESET}
@@ -137,6 +142,9 @@ ${CLR_BOLD}OPTIONS:${CLR_RESET}
   -f, --force                      Force recreate container if name already exists
   --rebuild                        Build local SpinDB Dockerfile image instead of fast pull
   --random-password                Generate an ephemeral high-entropy password for this launch
+  --password-file <path>           Read DB password from a file (overrides Database.properties)
+  --tls                            Generate & mount local dev TLS certs (mkcert or OpenSSL)
+  --healthcheck-cmd <cmd>          Override container healthcheck command (used by compose stacks)
   --versions, --list-versions      List available database image versions & variants
   --no-healthcheck                 Disable container OCI healthcheck probes
   -c, --check, --preflight         Run host environment & library pre-flight checkup only
@@ -153,11 +161,14 @@ ${CLR_BOLD}CONTAINER LIFECYCLE & DISCOVERY SUBCOMMANDS:${CLR_RESET}
   spinctl connect <name>           Launch interactive client shell inside container
   spinctl env <name> [--format] [--mask] Print connection env vars (--format env|json|jdbc)
   spinctl seed <name> <file>       Execute seed script against a running container
+  spinctl branch <src> <dst>       Clone a database container via snapshot & restore
+  spinctl migrate <name> <tool>    Run flyway, liquibase, prisma, alembic, or goose
   spinctl snapshot <cmd> [args]    Create, restore, list, or remove database snapshots
   spinctl up|down [-f spindb.yaml] Orchestrate multi-database stacks from spindb.yaml
   spinctl versions [vendor] [flt]  List available database image versions & variants
   spinctl doctor                   Run deep host, rootless, cgroups & port diagnostics
   spinctl completions <shell>      Generate shell completions (bash, zsh, fish)
+  spinctl mcp                      Start stdio MCP server (AI-agent safe tools)
   spinctl studio [options]         Launch browser-based SQL Client UI (DBeaver-style Web Studio)
   spinctl ui [name]                Alias for studio (pre-select specific database)
 
@@ -194,7 +205,7 @@ fi
 # Check for lifecycle and discovery subcommands first
 if [[ "$#" -gt 0 ]]; then
   case "${1,,}" in
-    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web|snapshot|up|down|compose|seed|prune|doctor|completions|completion)
+    status|start|restart|stop|logs|rm|remove|connect|cli|env|versions|list-versions|list_versions|studio|ui|web|snapshot|up|down|compose|seed|prune|doctor|completions|completion|branch|migrate|mcp)
       # Support -e / --engine appearing after the subcommand (e.g. spinctl status -e docker)
       _subcmd_args=()
       _i=1
@@ -323,6 +334,20 @@ while [[ $# -gt 0 ]]; do
       RANDOM_PASSWORD=true
       shift 1
       ;;
+    --password-file)
+      require_arg "$1" "$#"
+      PASSWORD_FILE="$2"
+      shift 2
+      ;;
+    --tls)
+      ENABLE_TLS=true
+      shift 1
+      ;;
+    --healthcheck-cmd)
+      require_arg "$1" "$#"
+      CUSTOM_HEALTHCHECK_CMD="$2"
+      shift 2
+      ;;
     --versions|--list-versions)
       list_engine_versions "${CONTAINER_DB_TYPE}" "" false false
       exit 0
@@ -358,7 +383,33 @@ if [[ -n "${INIT_DIR}" && ! -d "${INIT_DIR}" ]]; then
   exit 1
 fi
 EXPIRES_AT=""
-if [[ "${RANDOM_PASSWORD}" == "true" ]]; then
+if [[ -n "${PASSWORD_FILE}" ]]; then
+  if [[ ! -f "${PASSWORD_FILE}" ]]; then
+    log_error "Password file not found: ${PASSWORD_FILE}"
+    exit 1
+  fi
+  EPHEMERAL_DB_PASSWORD="$(tr -d '\r\n' < "${PASSWORD_FILE}")"
+  if [[ -z "${EPHEMERAL_DB_PASSWORD}" ]]; then
+    log_error "Password file is empty: ${PASSWORD_FILE}"
+    exit 1
+  fi
+  export POSTGRES_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MYSQL_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MYSQL_ROOT_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MARIADB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MARIADB_ROOT_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export REDIS_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export VALKEY_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export CLICKHOUSE_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export PGVECTOR_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export POSTGIS_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export TIMESCALEDB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MSSQL_SA_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export MONGODB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export ORACLE_ADMIN_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export DB2_DB2INST1_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  log_info "Loaded DB password from ${PASSWORD_FILE}."
+elif [[ "${RANDOM_PASSWORD}" == "true" ]]; then
   _raw_secret="$(generate_property_secret 'SPINDB_EPHEMERAL_SECRET' | tr -cd 'A-Za-z0-9' | cut -c1-20)"
   EPHEMERAL_DB_PASSWORD="Sp1n!${_raw_secret:-$(date +%s)}"
   export POSTGRES_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
@@ -367,6 +418,7 @@ if [[ "${RANDOM_PASSWORD}" == "true" ]]; then
   export MARIADB_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
   export MARIADB_ROOT_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
   export REDIS_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
+  export VALKEY_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
   export CLICKHOUSE_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
   export PGVECTOR_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
   export POSTGIS_USER_PASSWORD="${EPHEMERAL_DB_PASSWORD}"
@@ -588,6 +640,20 @@ CONTAINER_DB_NAME="$(resolve_instance_name "${CONTAINER_DB_TYPE}" "${CONTAINER_D
 # Normalize version tag for vendor-specific conventions (e.g. pgvector, cockroach, mssql)
 CONTAINER_DB_VERSION="$(normalize_engine_version "${CONTAINER_DB_TYPE}" "${CONTAINER_DB_VERSION}")"
 
+# Optional dev TLS certificate generation & mount
+TLS_ARGS=()
+if [[ "${ENABLE_TLS}" == "true" ]]; then
+  TLS_CERT_DIR="$(generate_dev_tls_cert "${CONTAINER_DB_NAME}")"
+  if [[ -n "${TLS_CERT_DIR}" && -d "${TLS_CERT_DIR}" ]]; then
+    TLS_ARGS=(
+      "-v" "${TLS_CERT_DIR}:/etc/spindb/tls$(_volume_mount_suffix ro)"
+      "-e" "SPINDB_TLS_CERT=/etc/spindb/tls/server.crt"
+      "-e" "SPINDB_TLS_KEY=/etc/spindb/tls/server.key"
+    )
+    CONTAINER_LABELS+=("--label" "spindb.tls=true")
+  fi
+fi
+
 # Check container name collision
 if "${CONTAINER_ENGINE}" inspect "${CONTAINER_DB_NAME}" >/dev/null 2>&1; then
   local_running="$("${CONTAINER_ENGINE}" inspect -f '{{.State.Running}}' "${CONTAINER_DB_NAME}" 2>/dev/null || echo "false")"
@@ -626,6 +692,7 @@ if [[ "${FORCE_REBUILD}" == "true" ]]; then
         postgis)     local_build_ver="16-3.4" ;;
         timescaledb) local_build_ver="latest-pg16" ;;
         redis)       local_build_ver="7-alpine" ;;
+        valkey)      local_build_ver="8-alpine" ;;
         databricks)  local_build_ver="3.5.3" ;;
         duckdb)      local_build_ver="3.12-slim" ;;
       esac
@@ -652,7 +719,11 @@ apply_healthcheck() {
   local dbname="${5:-}"
 
   if [[ "${ENABLE_HEALTHCHECK}" == "true" ]]; then
-    build_healthcheck_args "${engine}" "${port}" "${user}" "${pass}" "${dbname}"
+    if [[ -n "${CUSTOM_HEALTHCHECK_CMD}" ]]; then
+      HEALTH_ARGS=("--health-cmd" "${CUSTOM_HEALTHCHECK_CMD}" "--health-interval" "5s" "--health-timeout" "5s" "--health-retries" "5")
+    else
+      build_healthcheck_args "${engine}" "${port}" "${user}" "${pass}" "${dbname}"
+    fi
   else
     HEALTH_ARGS=()
   fi
@@ -685,6 +756,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -722,6 +794,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -734,9 +807,9 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${IMAGE_REF}"
     ;;
 
-  redis|valkey)
+  redis)
     get_volume_param "/data"
-    log_info "Launching Redis / Valkey Cache on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+    log_info "Launching Redis Cache on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
 
     REDIS_PASS="$(get_property 'REDIS_PASSWORD')"
     IMAGE_REF="${REBUILT_IMAGE_REF:-redis:${CONTAINER_DB_VERSION}}"
@@ -757,6 +830,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -790,6 +864,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -826,6 +901,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -870,6 +946,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -914,6 +991,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -958,6 +1036,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -988,6 +1067,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1018,6 +1098,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1043,6 +1124,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1065,6 +1147,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1094,6 +1177,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1117,6 +1201,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1142,6 +1227,7 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
@@ -1166,9 +1252,69 @@ case "${CONTAINER_DB_TYPE,,}" in
       "${CONTAINER_LABELS[@]}" \
       "${NETWORK_ARGS[@]}" \
       "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
       "${HEALTH_ARGS[@]}" \
       -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
       "${SECONDARY_PORT_ARGS[@]}" \
+      "${VOLUME_ARG[@]}" \
+      "${IMAGE_REF}"
+    ;;
+
+  valkey)
+    get_volume_param "/data"
+    log_info "Launching Valkey on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+
+    VALKEY_PASS="$(get_property 'VALKEY_PASSWORD')"
+    [[ -z "${VALKEY_PASS}" ]] && VALKEY_PASS="$(get_property 'REDIS_PASSWORD')"
+    if [[ "${VALKEY_PASS}" == "REDIS_PASSWORD_VALUE" ]]; then
+      VALKEY_PASS=""
+    fi
+    VALKEY_VER="${CONTAINER_DB_VERSION}"
+    [[ "${VALKEY_VER}" == "latest" ]] && VALKEY_VER="8-alpine"
+    IMAGE_REF="${REBUILT_IMAGE_REF:-valkey/valkey:${VALKEY_VER}}"
+
+    RUN_CMD=("valkey-server" "--port" "${DEFAULT_PORT}" "--appendonly" "yes")
+    if [[ -n "${VALKEY_PASS}" ]]; then
+      RUN_CMD+=("--requirepass" "${VALKEY_PASS}")
+    fi
+
+    apply_healthcheck "valkey" "${DEFAULT_PORT}" "" "${VALKEY_PASS:-}" ""
+
+    "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
+      --name "${CONTAINER_DB_NAME}" \
+      "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
+      "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
+      "${HEALTH_ARGS[@]}" \
+      -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
+      -e VALKEY_PASSWORD="${VALKEY_PASS:-}" \
+      "${VOLUME_ARG[@]}" \
+      "${IMAGE_REF}" \
+      "${RUN_CMD[@]}"
+    ;;
+
+  libsql)
+    get_volume_param "/var/lib/sqld"
+    log_info "Launching libSQL (Turso sqld) on ${HOST_BIND}:${CONTAINER_DB_PORT} (Instance: ${CONTAINER_DB_NAME})..."
+
+    IMAGE_REF="${REBUILT_IMAGE_REF:-ghcr.io/tursodatabase/libsql-server:${CONTAINER_DB_VERSION}}"
+
+    apply_healthcheck "libsql" "${DEFAULT_PORT}" "" "" ""
+
+    "${CONTAINER_ENGINE}" run -d \
+      "${ENV_ARGS[@]}" \
+      --name "${CONTAINER_DB_NAME}" \
+      "${CONTAINER_LABELS[@]}" \
+      "${NETWORK_ARGS[@]}" \
+      "${RESOURCE_ARGS[@]}" \
+      "${TLS_ARGS[@]}" \
+      "${HEALTH_ARGS[@]}" \
+      -p "${HOST_BIND}:${CONTAINER_DB_PORT}:${DEFAULT_PORT}" \
+      "${SECONDARY_PORT_ARGS[@]}" \
+      -e SQLD_HTTP_LISTEN_ADDR="0.0.0.0:${DEFAULT_PORT}" \
       "${VOLUME_ARG[@]}" \
       "${IMAGE_REF}"
     ;;

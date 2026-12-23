@@ -58,9 +58,27 @@ _snapshot_container_env() {
 snapshot_create() {
   local container="$1"
   local snap_name="${2:-}"
+  local compress="${3:-false}"
+  local encrypt="${4:-false}"
+  local s3_uri="${5:-}"
 
   if [[ -z "${container}" ]]; then
-    log_error "Container name required. Usage: spinctl snapshot create <container> [snapshot-name]"
+    log_error "Container name required. Usage: spinctl snapshot create <container> [snapshot-name] [--compress] [--encrypt] [--s3-uri URI]"
+    return 1
+  fi
+
+  if [[ "${encrypt}" == "true" ]]; then
+    if ! command -v openssl >/dev/null 2>&1; then
+      log_error "openssl is required for --encrypt snapshots."
+      return 1
+    fi
+    if [[ -z "${SPINDB_SNAPSHOT_KEY:-}" ]]; then
+      log_error "Set SPINDB_SNAPSHOT_KEY environment variable when using --encrypt."
+      return 1
+    fi
+  fi
+  if [[ "${compress}" == "true" ]] && ! command -v gzip >/dev/null 2>&1; then
+    log_error "gzip is required for --compress snapshots."
     return 1
   fi
 
@@ -116,19 +134,22 @@ snapshot_create() {
       "${CONTAINER_ENGINE}" exec -e MYSQL_PWD="${pass}" "${container}" sh -c 'if command -v "$1" >/dev/null 2>&1; then "$1" --single-transaction --routines --triggers -u root "$3"; else mysqldump --single-transaction --routines --triggers -u "$2" "$3"; fi' _ "${dump_bin}" "${user}" "${db}" > "${payload_tmp}" || create_rc=$?
       format="sql"
       ;;
-    redis)
-      local pass before_save after_save attempt
-      pass="$(_snapshot_container_env "${container}" "REDIS_PASSWORD" "")"
+    redis|valkey)
+      local pass before_save after_save attempt cli_bin="redis-cli"
+      if [[ "${engine}" == "valkey" ]]; then
+        cli_bin="valkey-cli"
+      fi
+      pass="$(_snapshot_container_env "${container}" "REDIS_PASSWORD|VALKEY_PASSWORD" "")"
       local redis_env=()
       if [[ -n "${pass}" && "${pass}" != "REDIS_PASSWORD_VALUE" ]]; then
         redis_env=("-e" "REDISCLI_AUTH=${pass}")
       fi
-      before_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "0")"
-      "${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli BGSAVE >/dev/null || create_rc=$?
+      before_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" "${cli_bin}" LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "0")"
+      "${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" "${cli_bin}" BGSAVE >/dev/null || create_rc=$?
       if [[ ${create_rc} -eq 0 ]]; then
         local save_done=false
         for (( attempt=1; attempt<=30; attempt++ )); do
-          after_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" redis-cli LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "${before_save}")"
+          after_save="$("${CONTAINER_ENGINE}" exec "${redis_env[@]}" "${container}" "${cli_bin}" LASTSAVE 2>/dev/null | tr -d '\r\n' || echo "${before_save}")"
           if [[ -n "${after_save}" && "${after_save}" != "${before_save}" ]]; then
             save_done=true
             break
@@ -179,6 +200,31 @@ snapshot_create() {
     rm -f "${payload_tmp}"
     return 1
   fi
+
+  # Optional gzip compression and AES-256-CBC (PBKDF2) encryption.
+  local compressed_flag="false"
+  local encrypted_flag="false"
+  if [[ "${compress}" == "true" ]]; then
+    gzip -c "${payload_tmp}" > "${payload_tmp}.gz" || {
+      umask "${prev_umask}"
+      rm -f "${payload_tmp}" "${payload_tmp}.gz"
+      log_error "Snapshot compression failed."
+      return 1
+    }
+    mv -f "${payload_tmp}.gz" "${payload_tmp}"
+    compressed_flag="true"
+  fi
+  if [[ "${encrypt}" == "true" ]]; then
+    openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:SPINDB_SNAPSHOT_KEY -in "${payload_tmp}" -out "${payload_tmp}.enc" || {
+      umask "${prev_umask}"
+      rm -f "${payload_tmp}" "${payload_tmp}.enc"
+      log_error "Snapshot encryption failed."
+      return 1
+    }
+    mv -f "${payload_tmp}.enc" "${payload_tmp}"
+    encrypted_flag="true"
+  fi
+
   chmod 0600 "${payload_tmp}" 2>/dev/null || true
   mv -f "${payload_tmp}" "${payload_file}"
   local checksum
@@ -186,17 +232,29 @@ snapshot_create() {
 
   local meta_tmp="${meta_file}.tmp"
   {
-    echo "SCHEMA_VERSION=1"
+    echo "SCHEMA_VERSION=2"
     echo "SNAPSHOT_NAME=${snap_name}"
     echo "CONTAINER=${container}"
     echo "ENGINE=${engine}"
     echo "FORMAT=${format}"
+    echo "COMPRESSED=${compressed_flag}"
+    echo "ENCRYPTED=${encrypted_flag}"
     echo "CHECKSUM_SHA256=${checksum}"
     echo "CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   } > "${meta_tmp}"
   chmod 0600 "${meta_tmp}" 2>/dev/null || true
   mv -f "${meta_tmp}" "${meta_file}"
   umask "${prev_umask}"
+
+  if [[ -n "${s3_uri}" ]]; then
+    if ! command -v aws >/dev/null 2>&1; then
+      log_error "aws CLI is required for --s3-uri uploads (snapshot kept locally at ${payload_file})."
+      return 1
+    fi
+    aws s3 cp "${payload_file}" "${s3_uri%/}/${snap_name}.dat" || return 1
+    aws s3 cp "${meta_file}" "${s3_uri%/}/${snap_name}.meta" || return 1
+    log_success "Uploaded snapshot '${snap_name}' to ${s3_uri%/}/"
+  fi
 
   log_success "Snapshot '${snap_name}' saved (${payload_file})."
 }
@@ -254,13 +312,55 @@ snapshot_restore() {
 
   log_info "Restoring snapshot '${snap_name}' into '${container}' (${engine})..."
 
+  # Materialize decrypted/decompressed payload to a private temporary file if needed.
+  local is_compressed is_encrypted restore_file cleanup_restore=""
+  is_compressed="$(awk -F '=' '$1=="COMPRESSED"{print $2; exit}' "${meta_file}")"
+  is_encrypted="$(awk -F '=' '$1=="ENCRYPTED"{print $2; exit}' "${meta_file}")"
+  restore_file="${payload_file}"
+  if [[ "${is_encrypted}" == "true" || "${is_compressed}" == "true" ]]; then
+    local prev_umask
+    prev_umask="$(umask)"
+    umask 077
+    restore_file="$(mktemp "${sdir}/.restore.XXXXXX")"
+    cleanup_restore="${restore_file}"
+    cp "${payload_file}" "${restore_file}"
+    if [[ "${is_encrypted}" == "true" ]]; then
+      if [[ -z "${SPINDB_SNAPSHOT_KEY:-}" ]]; then
+        rm -f "${cleanup_restore}"
+        umask "${prev_umask}"
+        log_error "Snapshot '${snap_name}' is encrypted. Set SPINDB_SNAPSHOT_KEY to restore."
+        return 1
+      fi
+      local dec_file="${restore_file}.dec"
+      if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass env:SPINDB_SNAPSHOT_KEY -in "${restore_file}" -out "${dec_file}"; then
+        rm -f "${cleanup_restore}" "${dec_file}"
+        umask "${prev_umask}"
+        log_error "Failed to decrypt snapshot '${snap_name}' (wrong SPINDB_SNAPSHOT_KEY?)."
+        return 1
+      fi
+      mv -f "${dec_file}" "${restore_file}"
+    fi
+    if [[ "${is_compressed}" == "true" ]]; then
+      local raw_file="${restore_file}.raw"
+      if ! gzip -dc "${restore_file}" > "${raw_file}"; then
+        rm -f "${cleanup_restore}" "${raw_file}"
+        umask "${prev_umask}"
+        log_error "Failed to decompress snapshot '${snap_name}'."
+        return 1
+      fi
+      mv -f "${raw_file}" "${restore_file}"
+    fi
+    umask "${prev_umask}"
+  fi
+
+  local restore_rc=0
   case "${engine}" in
     postgres|pgvector|postgis|timescaledb)
       local user pass db
       user="$(_snapshot_container_env "${container}" "POSTGRES_USER" "userid")"
       pass="$(_snapshot_container_env "${container}" "POSTGRES_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "POSTGRES_DB" "pgdb")"
-      "${CONTAINER_ENGINE}" exec -i -e PGPASSWORD="${pass}" "${container}" psql -v ON_ERROR_STOP=1 -U "${user}" -d "${db}" < "${payload_file}" >/dev/null
+      "${CONTAINER_ENGINE}" exec -i -e PGPASSWORD="${pass}" "${container}" psql -v ON_ERROR_STOP=1 -U "${user}" -d "${db}" < "${restore_file}" >/dev/null || restore_rc=$?
       ;;
     mysql|mariadb)
       local user pass db
@@ -268,30 +368,37 @@ snapshot_restore() {
       pass="$(_snapshot_container_env "${container}" "MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD" "P@55w0rd")"
       db="$(_snapshot_container_env "${container}" "MYSQL_DATABASE|MARIADB_DATABASE" "userdata")"
       # shellcheck disable=SC2016
-      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${container}" sh -c 'if command -v mariadb >/dev/null 2>&1; then mariadb -u root "$2"; else mysql -u root "$2" || mysql -u "$1" "$2"; fi' _ "${user}" "${db}" < "${payload_file}"
+      "${CONTAINER_ENGINE}" exec -i -e MYSQL_PWD="${pass}" "${container}" sh -c 'if command -v mariadb >/dev/null 2>&1; then mariadb -u root "$2"; else mysql -u root "$2" || mysql -u "$1" "$2"; fi' _ "${user}" "${db}" < "${restore_file}" || restore_rc=$?
       ;;
-    redis)
-      "${CONTAINER_ENGINE}" stop "${container}" >/dev/null
-      "${CONTAINER_ENGINE}" cp "${payload_file}" "${container}:/data/dump.rdb"
-      "${CONTAINER_ENGINE}" start "${container}" >/dev/null
+    redis|valkey)
+      "${CONTAINER_ENGINE}" stop "${container}" >/dev/null || restore_rc=$?
+      [[ ${restore_rc} -eq 0 ]] && "${CONTAINER_ENGINE}" cp "${restore_file}" "${container}:/data/dump.rdb" || restore_rc=$?
+      [[ ${restore_rc} -eq 0 ]] && "${CONTAINER_ENGINE}" start "${container}" >/dev/null || restore_rc=$?
       ;;
     mongodb)
       local user pass
       user="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_USERNAME" "userid")"
       pass="$(_snapshot_container_env "${container}" "MONGO_INITDB_ROOT_PASSWORD" "P@55w0rd")"
       # shellcheck disable=SC2016
-      "${CONTAINER_ENGINE}" exec -i -e MONGO_SNAP_USER="${user}" -e MONGO_SNAP_PASS="${pass}" "${container}" sh -c 'exec mongorestore -u "$MONGO_SNAP_USER" -p "$MONGO_SNAP_PASS" --authenticationDatabase admin --drop --archive' < "${payload_file}" >/dev/null
+      "${CONTAINER_ENGINE}" exec -i -e MONGO_SNAP_USER="${user}" -e MONGO_SNAP_PASS="${pass}" "${container}" sh -c 'exec mongorestore -u "$MONGO_SNAP_USER" -p "$MONGO_SNAP_PASS" --authenticationDatabase admin --drop --archive' < "${restore_file}" >/dev/null || restore_rc=$?
       ;;
     cockroach)
       local db
       db="$(_snapshot_container_env "${container}" "COCKROACH_DATABASE" "userdata")"
-      "${CONTAINER_ENGINE}" exec -i "${container}" /cockroach/cockroach sql --insecure --database "${db}" < "${payload_file}" >/dev/null
+      "${CONTAINER_ENGINE}" exec -i "${container}" /cockroach/cockroach sql --insecure --database "${db}" < "${restore_file}" >/dev/null || restore_rc=$?
       ;;
     *)
+      [[ -n "${cleanup_restore}" ]] && rm -f "${cleanup_restore}"
       log_error "Snapshot restore is not supported for engine '${engine}'."
       return 1
       ;;
   esac
+
+  [[ -n "${cleanup_restore}" ]] && rm -f "${cleanup_restore}"
+  if [[ ${restore_rc} -ne 0 ]]; then
+    log_error "Snapshot restore failed (exit ${restore_rc})."
+    return "${restore_rc}"
+  fi
 
   log_success "Snapshot '${snap_name}' restored into '${container}'."
 }
@@ -348,7 +455,25 @@ handle_snapshot_command() {
 
   case "${subcmd,,}" in
     create|save)
-      snapshot_create "${1:-}" "${2:-}"
+      local target_c="" snap_n="" comp="false" enc="false" s3_uri=""
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --compress|-z) comp="true"; shift ;;
+          --encrypt) enc="true"; shift ;;
+          --s3-uri)
+            if [[ $# -lt 2 ]]; then
+              log_error "Missing URI after --s3-uri"
+              return 1
+            fi
+            s3_uri="$2"; shift 2 ;;
+          *)
+            if [[ -z "${target_c}" ]]; then target_c="$1"
+            elif [[ -z "${snap_n}" ]]; then snap_n="$1"
+            fi
+            shift ;;
+        esac
+      done
+      snapshot_create "${target_c}" "${snap_n}" "${comp}" "${enc}" "${s3_uri}"
       ;;
     restore|load)
       snapshot_restore "${1:-}" "${2:-}"
@@ -363,8 +488,9 @@ handle_snapshot_command() {
       echo "Usage: spinctl snapshot <create|restore|list|rm> [ARGS]"
       echo ""
       echo "Subcommands:"
-      echo "  create <container> [name]   Create a database snapshot"
-      echo "  restore <container> <name>  Restore a snapshot into target container"
+      echo "  create <container> [name] [--compress] [--encrypt] [--s3-uri URI]"
+      echo "                              Create a database snapshot (SPINDB_SNAPSHOT_KEY for --encrypt)"
+      echo "  restore <container> <name>  Restore a snapshot (auto-decrypts/decompresses)"
       echo "  list                        List all saved snapshots"
       echo "  rm <name>                   Delete a saved snapshot"
       ;;

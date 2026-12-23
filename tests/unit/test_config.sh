@@ -87,12 +87,42 @@ test_generated_property_secret() {
   unset SPINDB_TEST_SECRET
 }
 
+test_empty_string_override_precedence() {
+  local local_prop="${PROJECT_ROOT}/Database.properties.local"
+  echo "MYSQL_PORT=" > "${local_prop}"
+  unset PROPERTIES_FILE
+
+  local val
+  val="$(get_property 'MYSQL_PORT')"
+  rm -f "${local_prop}"
+
+  assert_equals "" "${val}" "Empty-string override in local properties should clear base value"
+}
+
+test_generate_dev_tls_cert() {
+  # shellcheck source=lib/extras.sh
+  source "${PROJECT_ROOT}/lib/extras.sh"
+  local tmp_dir
+  tmp_dir="$(mktemp -d /tmp/spindb-tls-test.XXXXXX)"
+  local out_dir
+  out_dir="$(generate_dev_tls_cert "tls-test-db" "${tmp_dir}")"
+  assert_equals "${tmp_dir}" "${out_dir}" "TLS cert dir mismatch"
+  if [[ ! -s "${tmp_dir}/server.crt" || ! -s "${tmp_dir}/server.key" ]]; then
+    echo "Expected generated server.crt and server.key to be non-empty" >&2
+    rm -rf "${tmp_dir}"
+    return 1
+  fi
+  rm -rf "${tmp_dir}"
+}
+
 run_test "Read standard property" test_read_standard_key
 run_test "Verify no substring collision in key lookups" test_substring_collision
 run_test "Read complex password containing '=' and symbols" test_complex_passwords_with_equals
 run_test "Handle non-existent key gracefully" test_missing_key
 run_test "Database.properties.local override precedence" test_local_file_override_precedence
+run_test "Empty-string override precedence" test_empty_string_override_precedence
 run_test "Environment variables override property files" test_environment_override_precedence
 run_test "Generated property secrets provide secure environment-compatible values" test_generated_property_secret
+run_test "Dev TLS certificate generation creates cert and key" test_generate_dev_tls_cert
 
 test_suite_end

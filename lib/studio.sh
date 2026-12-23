@@ -74,8 +74,9 @@ launch_studio() {
   fi
 
   local server_script="${PROJECT_ROOT}/studio/server.py"
-  if [[ ! -f "${server_script}" && -f "${PROJECT_ROOT}/lib/studio.py" ]]; then
-    server_script="${PROJECT_ROOT}/lib/studio.py"
+  if [[ ! -f "${server_script}" ]]; then
+    log_error "Web Studio server script not found: ${server_script}"
+    exit 1
   fi
 
   local py_args=("${server_script}" "--port" "${port}")

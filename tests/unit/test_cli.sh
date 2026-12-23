@@ -29,13 +29,13 @@ test_invalid_option_fails() {
   return 0
 }
 
-test_help_lists_all_16_engines() {
+test_help_lists_all_18_engines() {
   local help_out
   help_out="$("${PROJECT_ROOT}/bin/spinctl" --help)"
 
   local expected_engines=(
     "mysql" "mariadb" "postgres" "pgvector" "postgis" "timescaledb"
-    "mssql" "oracle" "mongodb" "db2" "redis" "clickhouse" "cockroach"
+    "mssql" "oracle" "mongodb" "db2" "redis" "valkey" "libsql" "clickhouse" "cockroach"
     "snowflake" "duckdb" "databricks"
   )
 
@@ -58,6 +58,12 @@ test_enterprise_flags_advertised() {
   assert_contains "${help_out}" "--seed" "Missing --seed"
   assert_contains "${help_out}" "--init-dir" "Missing --init-dir"
   assert_contains "${help_out}" "--network" "Missing --network"
+  assert_contains "${help_out}" "--password-file" "Missing --password-file"
+  assert_contains "${help_out}" "--tls" "Missing --tls"
+  assert_contains "${help_out}" "--healthcheck-cmd" "Missing --healthcheck-cmd"
+  assert_contains "${help_out}" "branch" "Missing branch subcommand"
+  assert_contains "${help_out}" "migrate" "Missing migrate subcommand"
+  assert_contains "${help_out}" "mcp" "Missing mcp subcommand"
 }
 
 test_missing_flag_values_fail() {
@@ -82,7 +88,7 @@ run_test "Help flags exit 0" test_help_flags
 run_test "Invalid flags exit non-zero" test_invalid_option_fails
 run_test "Missing valued flag arguments exit non-zero" test_missing_flag_values_fail
 run_test "Leading -e flag routes cleanly to subcommands" test_leading_engine_flag_with_subcommand
-run_test "Help output advertises all 16 supported engines" test_help_lists_all_16_engines
+run_test "Help output advertises all 18 supported engines" test_help_lists_all_18_engines
 run_test "Help output advertises enterprise security, TTL, seed & resource flags" test_enterprise_flags_advertised
 
 test_suite_end

@@ -18,10 +18,10 @@ source "${PROJECT_ROOT}/lib/health.sh"
 
 test_suite_start "Container Healthchecks & Port-Aware Probes (lib/health.sh)"
 
-test_health_args_generation_all_16_engines() {
+test_health_args_generation_all_18_engines() {
   local engines=(
     "mysql" "mariadb" "postgres" "pgvector" "postgis" "timescaledb"
-    "mssql" "oracle" "mongodb" "db2" "redis" "clickhouse" "cockroach"
+    "mssql" "oracle" "mongodb" "db2" "redis" "valkey" "libsql" "clickhouse" "cockroach"
     "snowflake" "duckdb" "databricks"
   )
 
@@ -47,7 +47,7 @@ test_health_args_generation_all_16_engines() {
 }
 
 test_no_plaintext_secrets_in_health_cmds() {
-  for eng in "mysql" "mariadb" "mssql" "mongodb" "redis"; do
+  for eng in "mysql" "mariadb" "mssql" "mongodb" "redis" "valkey"; do
     local p
     p="$(get_default_port_for_engine "${eng}")"
     build_healthcheck_args "${eng}" "${p}" "testuser" "SuperSecret99" "testdb"
@@ -95,7 +95,7 @@ test_help_advertises_no_healthcheck_flag() {
   assert_contains "${help_out}" "--no-healthcheck" "Missing --no-healthcheck in help"
 }
 
-run_test "Healthcheck arguments generated for all 16 supported engines" test_health_args_generation_all_16_engines
+run_test "Healthcheck arguments generated for all 18 supported engines" test_health_args_generation_all_18_engines
 run_test "Healthcheck commands do not embed plaintext passwords" test_no_plaintext_secrets_in_health_cmds
 run_test "Healthcheck commands parameterize internal ports when ports vary" test_port_parameterization_when_ports_vary
 run_test "Help output advertises --no-healthcheck flag" test_help_advertises_no_healthcheck_flag

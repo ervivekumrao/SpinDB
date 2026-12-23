@@ -20,6 +20,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
     </div>
     <div class="header-actions">
       <button class="btn-success" onclick="openSpinModal()">+ Spin New DB</button>
+      <button class="btn-secondary" onclick="openWorkspacesModal()" title="Save and restore Studio workspaces">🗂️ Workspaces</button>
       <button class="btn-secondary" id="btn-rescan-header" onclick="rescanAllContainers(true)" title="Rescans Docker & Podman for active database containers and refreshes the tree navigator">🔄 Rescan Running DBs</button>
       <button class="btn-secondary" id="btn-theme-toggle" onclick="toggleTheme()" title="Toggle Light / Dark theme">☀️ Light</button>
       <a href="/docs" target="_blank" style="text-decoration:none;">
@@ -179,6 +180,7 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
               <button class="btn-secondary" onclick="openHistoryModal()" title="View executed query history">⏱️ History</button>
               <button class="btn-secondary" onclick="openBookmarksModal()" title="Save & load bookmarked SQL queries">⭐ Bookmarks</button>
               <button class="btn-secondary" onclick="openSqlSnippetsModal()" title="Common SQL snippet templates">💡 Snippets</button>
+              <button class="btn-secondary" onclick="openErDiagramModal()" title="View tables and foreign-key ER diagram">🕸️ ER Diagram</button>
               <button class="btn-secondary" onclick="openScriptRunnerModal()" title="Execute multi-statement SQL script / DDL">📜 Run Script</button>
             </div>
             <div style="display:flex; gap:8px; align-items:center;">
@@ -192,7 +194,8 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
               <button class="btn-success" onclick="runQuery()" title="Shortcut: Ctrl + Enter">▶ Run Query (Ctrl+Enter)</button>
             </div>
           </div>
-          <textarea id="sql-editor" class="sql-editor" placeholder="Type your SQL query here... (e.g. SELECT * FROM userdata.customers LIMIT 50;)"></textarea>
+          <textarea id="sql-editor" class="sql-editor" placeholder="Type your SQL query here... (e.g. SELECT * FROM userdata.customers LIMIT 50; — Ctrl+Space for autocomplete)"></textarea>
+          <div id="sql-autocomplete-bar" class="sql-autocomplete-bar" style="display:none;"></div>
         </div>
 
         <!-- Tabular Records Results View -->
@@ -297,7 +300,9 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
           <option value="postgis">PostGIS (Spatial GIS)</option>
           <option value="timescaledb">TimescaleDB (Time-Series)</option>
           <option value="mongodb">MongoDB</option>
-          <option value="redis">Redis / Valkey</option>
+          <option value="redis">Redis</option>
+          <option value="valkey">Valkey</option>
+          <option value="libsql">libSQL (Turso)</option>
           <option value="oracle">Oracle Free</option>
           <option value="snowflake">Snowflake Emulator</option>
           <option value="duckdb">DuckDB (Analytics)</option>
@@ -526,6 +531,38 @@ Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
       <div class="modal-footer" style="margin-top:14px;">
         <button class="btn-secondary" onclick="closeImportDataModal()">Cancel</button>
         <button class="btn-success" id="btn-import-submit" onclick="submitImportData()">📤 Import Rows</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ER Diagram Modal -->
+  <div class="modal-backdrop" id="er-diagram-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <span>🕸️ ER Diagram: <b id="er-target-container" style="color:var(--accent-cyan);"></b></span>
+        <span style="cursor:pointer;" onclick="closeErDiagramModal()">✕</span>
+      </div>
+      <div id="er-diagram-content" style="max-height:420px; overflow:auto; padding:12px; background:var(--code-bg); border:1px solid var(--border-color); border-radius:var(--radius-md);"></div>
+      <div class="modal-footer" style="margin-top:14px;">
+        <button class="btn-secondary" onclick="closeErDiagramModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saved Workspaces Modal -->
+  <div class="modal-backdrop" id="workspaces-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <span>🗂️ Saved Workspaces</span>
+        <span style="cursor:pointer;" onclick="closeWorkspacesModal()">✕</span>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input type="text" id="workspace-name-input" class="form-control" placeholder="Workspace name (e.g. Local API Dev)..." />
+        <button class="btn-success" onclick="saveCurrentWorkspace()">💾 Save Workspace</button>
+      </div>
+      <div id="workspaces-list" style="max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-footer" style="margin-top:14px;">
+        <button class="btn-secondary" onclick="closeWorkspacesModal()">Close</button>
       </div>
     </div>
   </div>

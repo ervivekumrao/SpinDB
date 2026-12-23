@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
 
-.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui prune up down mysql mariadb postgres pgvector postgis timescaledb mssql oracle db2 mongodb redis clickhouse cockroach snowflake duckdb databricks
+.PHONY: help preflight check lint test test-unit test-smoke test-concurrent status clean stop studio ui prune up down mysql mariadb postgres pgvector postgis timescaledb mssql oracle db2 mongodb redis valkey libsql clickhouse cockroach snowflake duckdb databricks
 
 help:
 	@echo "SpinDB (spinctl) - Automation & Orchestration Tasks"
@@ -36,6 +36,8 @@ help:
 	@echo "  db2          Launch IBM DB2 container"
 	@echo "  mongodb      Launch MongoDB container"
 	@echo "  redis        Launch Redis cache container"
+	@echo "  valkey       Launch Valkey cache container"
+	@echo "  libsql       Launch libSQL (Turso) container"
 	@echo "  clickhouse   Launch ClickHouse analytics container"
 	@echo "  cockroach    Launch CockroachDB container"
 	@echo "  snowflake    Launch Snowflake local emulator container"
@@ -99,6 +101,12 @@ mongodb:
 
 redis:
 	@./bin/spinctl -t redis -p 6379 -n local-redis
+
+valkey:
+	@./bin/spinctl -t valkey -p 6380 -n local-valkey
+
+libsql:
+	@./bin/spinctl -t libsql -p 8089 -n local-libsql
 
 clickhouse:
 	@./bin/spinctl -t clickhouse -p 8123 -n local-clickhouse

@@ -21,6 +21,8 @@ source "${PROJECT_ROOT}/lib/snapshot.sh"
 source "${PROJECT_ROOT}/lib/compose.sh"
 # shellcheck source=lib/doctor.sh
 source "${PROJECT_ROOT}/lib/doctor.sh"
+# shellcheck source=lib/extras.sh
+source "${PROJECT_ROOT}/lib/extras.sh"
 
 resolve_lifecycle_engine() {
   if [[ -n "${CONTAINER_ENGINE:-}" ]]; then
@@ -146,13 +148,15 @@ seed_database_container() {
       # shellcheck disable=SC2016
       "${CONTAINER_ENGINE}" exec -i -e MONGO_SEED_USER="${user}" -e MONGO_SEED_PASS="${pass}" -e MONGO_SEED_DB="${db}" "${target}" sh -c 'exec mongosh --quiet --username "$MONGO_SEED_USER" --password "$MONGO_SEED_PASS" --authenticationDatabase admin "$MONGO_SEED_DB"' < "${seed_file}"
       ;;
-    redis)
+    redis|valkey)
       local pass
-      pass="$(_inspect_container_env "${target}" "REDIS_PASSWORD" "")"
+      pass="$(_inspect_container_env "${target}" "VALKEY_PASSWORD|REDIS_PASSWORD" "")"
       if [[ -n "${pass}" && "${pass}" != "REDIS_PASSWORD_VALUE" ]]; then
-        "${CONTAINER_ENGINE}" exec -i -e REDISCLI_AUTH="${pass}" "${target}" redis-cli < "${seed_file}"
+        # shellcheck disable=SC2016
+        "${CONTAINER_ENGINE}" exec -i -e REDISCLI_AUTH="${pass}" "${target}" sh -c 'if command -v valkey-cli >/dev/null 2>&1; then exec valkey-cli; else exec redis-cli; fi' < "${seed_file}"
       else
-        "${CONTAINER_ENGINE}" exec -i "${target}" redis-cli < "${seed_file}"
+        # shellcheck disable=SC2016
+        "${CONTAINER_ENGINE}" exec -i "${target}" sh -c 'if command -v valkey-cli >/dev/null 2>&1; then exec valkey-cli; else exec redis-cli; fi' < "${seed_file}"
       fi
       ;;
     *)
@@ -217,6 +221,11 @@ handle_lifecycle_command() {
       print_shell_completions "${target:-bash}"
       exit $?
       ;;
+    mcp)
+      shift 1
+      launch_mcp_server "$@"
+      exit $?
+      ;;
     versions|list-versions|list_versions)
       local engine="${target}"
       local filter="${3:-}"
@@ -267,6 +276,18 @@ handle_lifecycle_command() {
 
     seed)
       seed_database_container "${2:-}" "${3:-}"
+      exit $?
+      ;;
+
+    branch)
+      shift 1
+      handle_branch_command "$@"
+      exit $?
+      ;;
+
+    migrate)
+      shift 1
+      handle_migrate_command "$@"
       exit $?
       ;;
 
@@ -428,8 +449,12 @@ handle_lifecycle_command() {
           "${CONTAINER_ENGINE}" exec -it "${target}" sh -c 'MYSQL_PWD="${MARIADB_PASSWORD:-${MARIADB_ROOT_PASSWORD:-P@55w0rd}}" mariadb -u "${MARIADB_USER:-root}" "${MARIADB_DATABASE:-userdata}" || MYSQL_PWD="${MARIADB_PASSWORD:-${MARIADB_ROOT_PASSWORD:-P@55w0rd}}" mysql -u "${MARIADB_USER:-root}" "${MARIADB_DATABASE:-userdata}"' || \
           "${CONTAINER_ENGINE}" exec -it "${target}" sh
           ;;
-        redis)
-          "${CONTAINER_ENGINE}" exec -it "${target}" sh -c 'if [ -n "${REDIS_PASSWORD:-}" ] && [ "${REDIS_PASSWORD}" != "REDIS_PASSWORD_VALUE" ]; then REDISCLI_AUTH="${REDIS_PASSWORD}" redis-cli; else redis-cli; fi' || \
+        redis|valkey)
+          "${CONTAINER_ENGINE}" exec -it "${target}" sh -c 'if command -v valkey-cli >/dev/null 2>&1; then cli=valkey-cli; else cli=redis-cli; fi; pw="${VALKEY_PASSWORD:-${REDIS_PASSWORD:-}}"; if [ -n "$pw" ] && [ "$pw" != "REDIS_PASSWORD_VALUE" ]; then REDISCLI_AUTH="$pw" "$cli"; else "$cli"; fi' || \
+          "${CONTAINER_ENGINE}" exec -it "${target}" sh
+          ;;
+        libsql)
+          "${CONTAINER_ENGINE}" exec -it "${target}" sh -c 'if command -v sqld >/dev/null 2>&1; then echo "libSQL HTTP endpoint active on port 8089 (/v2/pipeline). Opening shell..."; fi; exec sh' || \
           "${CONTAINER_ENGINE}" exec -it "${target}" sh
           ;;
         mongodb)
@@ -503,9 +528,9 @@ handle_lifecycle_command() {
 
       db_name="$(_inspect_container_env "${target}" "POSTGRES_DB|MYSQL_DATABASE|MARIADB_DATABASE|CLICKHOUSE_DB|MONGO_INITDB_DATABASE|MSSQL_DB|DBNAME|SNOWFLAKE_DATABASE" "localdb")"
       db_user="$(_inspect_container_env "${target}" "POSTGRES_USER|MYSQL_USER|MARIADB_USER|CLICKHOUSE_USER|MONGO_INITDB_ROOT_USERNAME|DB2INSTANCE|SNOWFLAKE_USER" "userid")"
-      db_pass="$(_inspect_container_env "${target}" "POSTGRES_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD|CLICKHOUSE_PASSWORD|MONGO_INITDB_ROOT_PASSWORD|MSSQL_SA_PASSWORD|ADMIN_PASSWORD|DB2INST1_PASSWORD|REDIS_PASSWORD|SNOWFLAKE_PASSWORD" "P@55w0rd")"
+      db_pass="$(_inspect_container_env "${target}" "POSTGRES_PASSWORD|MYSQL_PASSWORD|MARIADB_PASSWORD|CLICKHOUSE_PASSWORD|MONGO_INITDB_ROOT_PASSWORD|MSSQL_SA_PASSWORD|ADMIN_PASSWORD|DB2INST1_PASSWORD|VALKEY_PASSWORD|REDIS_PASSWORD|SNOWFLAKE_PASSWORD" "P@55w0rd")"
 
-      if [[ "${engine_type}" == "redis" && ( -z "${db_pass}" || "${db_pass}" == "REDIS_PASSWORD_VALUE" ) ]]; then
+      if [[ ( "${engine_type}" == "redis" || "${engine_type}" == "valkey" ) && ( -z "${db_pass}" || "${db_pass}" == "REDIS_PASSWORD_VALUE" ) ]]; then
         db_pass=""
       fi
 
@@ -570,6 +595,17 @@ handle_lifecycle_command() {
           fi
           db_url="${jdbc_url}"
           ;;
+        valkey)
+          db_user="default"
+          db_name="0"
+          if [[ -n "${db_pass}" ]]; then
+            jdbc_url="redis://:${enc_pass}@127.0.0.1:${host_port}/0"
+            db_url="valkey://:${enc_pass}@127.0.0.1:${host_port}/0"
+          else
+            jdbc_url="redis://127.0.0.1:${host_port}/0"
+            db_url="valkey://127.0.0.1:${host_port}/0"
+          fi
+          ;;
         clickhouse)
           jdbc_url="jdbc:ch://127.0.0.1:${host_port}/${enc_db}"
           db_url="http://${enc_user}:${enc_pass}@127.0.0.1:${host_port}/${enc_db}"
@@ -580,9 +616,17 @@ handle_lifecycle_command() {
           jdbc_url="jdbc:postgresql://127.0.0.1:${host_port}/${db_name}?sslmode=disable"
           db_url="postgresql://${db_user}@127.0.0.1:${host_port}/${db_name}?sslmode=disable"
           ;;
-        snowflake|duckdb)
+        snowflake)
           jdbc_url="jdbc:snowflake://127.0.0.1:${host_port}/?db=USERDATA&schema=PUBLIC&warehouse=COMPUTE_WH&ssl=off"
           db_url="http://127.0.0.1:${host_port}"
+          ;;
+        duckdb)
+          jdbc_url="jdbc:duckdb:/data/spindb.duckdb"
+          db_url="http://127.0.0.1:${host_port}"
+          ;;
+        libsql)
+          jdbc_url="http://127.0.0.1:${host_port}"
+          db_url="libsql://127.0.0.1:${host_port}"
           ;;
         databricks)
           jdbc_url="jdbc:hive2://127.0.0.1:${host_port}/${enc_db};auth=noSasl"

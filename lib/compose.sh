@@ -420,7 +420,7 @@ for k, v in s.get("env", {}).items():
       args+=("--seed" "${s_seed}")
     fi
     if [[ -n "${s_health}" ]]; then
-      log_warn "Service '${s_name}' specifies custom healthcheck '${s_health}', but SpinDB uses built-in engine readiness probes."
+      args+=("--healthcheck-cmd" "${s_health}")
     fi
 
     log_info "Provisioning service '${s_name}' (${s_engine})..."

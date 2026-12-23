@@ -30,7 +30,8 @@ test_normalize_engine_name() {
   assert_equals "mssql" "$(normalize_engine_name "mssql")" "mssql normalization failed"
   assert_equals "mssql" "$(normalize_engine_name "sql server")" "sql server normalization failed"
   assert_equals "redis" "$(normalize_engine_name "redis")" "redis normalization failed"
-  assert_equals "redis" "$(normalize_engine_name "valkey")" "valkey normalization failed"
+  assert_equals "valkey" "$(normalize_engine_name "valkey")" "valkey normalization failed"
+  assert_equals "libsql" "$(normalize_engine_name "libsql")" "libsql normalization failed"
   assert_equals "clickhouse" "$(normalize_engine_name "clickhouse")" "clickhouse normalization failed"
   assert_equals "databricks" "$(normalize_engine_name "spark-delta")" "spark-delta normalization failed"
 }
@@ -46,6 +47,8 @@ test_default_engine_ports() {
   assert_equals "1521" "$(get_default_port_for_engine "oracle")" "Wrong port for oracle"
   assert_equals "27017" "$(get_default_port_for_engine "mongodb")" "Wrong port for mongodb"
   assert_equals "6379" "$(get_default_port_for_engine "redis")" "Wrong port for redis"
+  assert_equals "6380" "$(get_default_port_for_engine "valkey")" "Wrong port for valkey"
+  assert_equals "8089" "$(get_default_port_for_engine "libsql")" "Wrong port for libsql"
   assert_equals "8123" "$(get_default_port_for_engine "clickhouse")" "Wrong port for clickhouse"
   assert_equals "26257" "$(get_default_port_for_engine "cockroach")" "Wrong port for cockroach"
   assert_equals "8080" "$(get_default_port_for_engine "snowflake")" "Wrong port for snowflake"
@@ -86,7 +89,7 @@ test_auto_allocate_free_port() {
 }
 
 run_test "Normalize engine vendor names and aliases" test_normalize_engine_name
-run_test "Verify default ports for all 16 engines" test_default_engine_ports
+run_test "Verify default ports for all 18 engines" test_default_engine_ports
 run_test "Verify secondary UI/native ports" test_secondary_ports
 run_test "Option D Port-linked naming resolution (engine-port)" test_resolve_instance_name
 run_test "Auto-allocation of free sequential ports" test_auto_allocate_free_port

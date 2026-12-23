@@ -83,12 +83,24 @@ build_healthcheck_args() {
       interval="3s"
       start_period="5s"
       ;;
-    redis|valkey)
+    redis)
       # shellcheck disable=SC2016
       cmd="sh -c 'if [ -n \"\${REDIS_PASSWORD:-}\" ] && [ \"\${REDIS_PASSWORD}\" != \"REDIS_PASSWORD_VALUE\" ]; then REDISCLI_AUTH=\"\${REDIS_PASSWORD}\" redis-cli -p ${internal_port:-6379} ping 2>/dev/null; else redis-cli -p ${internal_port:-6379} ping 2>/dev/null; fi | grep -q PONG'"
       interval="2s"
       timeout="2s"
       start_period="1s"
+      ;;
+    valkey)
+      # shellcheck disable=SC2016
+      cmd="sh -c 'cli=valkey-cli; command -v valkey-cli >/dev/null 2>&1 || cli=redis-cli; pw=\"\${VALKEY_PASSWORD:-\${REDIS_PASSWORD:-}}\"; if [ -n \"\$pw\" ] && [ \"\$pw\" != \"REDIS_PASSWORD_VALUE\" ]; then REDISCLI_AUTH=\"\$pw\" \"\$cli\" -p ${internal_port:-6380} ping 2>/dev/null; else \"\$cli\" -p ${internal_port:-6380} ping 2>/dev/null; fi | grep -q PONG'"
+      interval="2s"
+      timeout="2s"
+      start_period="1s"
+      ;;
+    libsql)
+      cmd="bash -c '</dev/tcp/127.0.0.1/${internal_port:-8089}' || exit 1"
+      interval="3s"
+      start_period="2s"
       ;;
     mongodb|mongo)
       cmd="mongosh --port ${internal_port:-27017} --quiet --eval \"db.adminCommand('ping').ok\" 2>/dev/null | grep -q 1 || exit 1"

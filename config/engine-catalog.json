@@ -112,7 +112,7 @@
       "propertyPrefix": "DB2"
     },
     "redis": {
-      "aliases": ["redis", "valkey"],
+      "aliases": ["redis"],
       "displayName": "Redis",
       "vendorDir": "Redis",
       "defaultPort": 6379,
@@ -122,6 +122,30 @@
       "defaultVersion": "7-alpine",
       "snapshotFormat": "rdb",
       "propertyPrefix": "REDIS"
+    },
+    "valkey": {
+      "aliases": ["valkey"],
+      "displayName": "Valkey",
+      "vendorDir": "Valkey",
+      "defaultPort": 6380,
+      "secondaryPort": null,
+      "dataPath": "/data",
+      "baseImage": "docker.io/valkey/valkey",
+      "defaultVersion": "8-alpine",
+      "snapshotFormat": "rdb",
+      "propertyPrefix": "VALKEY"
+    },
+    "libsql": {
+      "aliases": ["libsql", "sqld", "turso"],
+      "displayName": "libSQL (Turso)",
+      "vendorDir": "libSQL",
+      "defaultPort": 8089,
+      "secondaryPort": null,
+      "dataPath": "/var/lib/sqld",
+      "baseImage": "ghcr.io/tursodatabase/libsql-server",
+      "defaultVersion": "latest",
+      "snapshotFormat": "unsupported",
+      "propertyPrefix": "LIBSQL"
     },
     "clickhouse": {
       "aliases": ["clickhouse"],

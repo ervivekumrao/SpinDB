@@ -290,6 +290,14 @@ get_curated_major_versions() {
       echo "7.2|Redis 7.2 Extended Production Support"
       echo "6-alpine|Redis 6 Alpine Legacy Cache"
       ;;
+    valkey)
+      echo "8-alpine|Valkey 8 Alpine (Default Open-Source Redis Fork)"
+      echo "8.0|Valkey 8.0 Standard Release"
+      echo "7.2-alpine|Valkey 7.2 Alpine Compatibility Release"
+      ;;
+    libsql)
+      echo "latest|libSQL / Turso sqld Server (Latest)"
+      ;;
     clickhouse)
       echo "24.8|ClickHouse 24.8 (Production Stable Release)"
       echo "24.3-lts|ClickHouse 24.3 LTS (Long Term Support Standard)"
@@ -378,6 +386,13 @@ get_curated_subversions() {
       echo "7.2.6, 7.2.5, 7.2.4, 7.2.3, 7.2-alpine"
       echo "7.0.15, 7.0.14, 7.0.12, 7.0-alpine"
       echo "6.2.16, 6.2.14, 6.2-alpine"
+      ;;
+    valkey)
+      echo "8-alpine, 8.0, 8.0-alpine"
+      echo "7.2-alpine, 7.2.7"
+      ;;
+    libsql)
+      echo "latest"
       ;;
     clickhouse)
       echo "24.8.4.13, 24.8.3, 24.8.2"
@@ -539,6 +554,15 @@ fetch_remote_registry_tags() {
     pgvector)
       url="https://registry.hub.docker.com/v2/repositories/pgvector/pgvector/tags?page_size=100"
       ;;
+    postgis)
+      url="https://registry.hub.docker.com/v2/repositories/postgis/postgis/tags?page_size=100"
+      ;;
+    timescaledb)
+      url="https://registry.hub.docker.com/v2/repositories/timescale/timescaledb/tags?page_size=100"
+      ;;
+    valkey)
+      url="https://registry.hub.docker.com/v2/repositories/valkey/valkey/tags?page_size=100"
+      ;;
     clickhouse)
       url="https://registry.hub.docker.com/v2/repositories/clickhouse/clickhouse-server/tags?page_size=100"
       ;;
@@ -547,6 +571,9 @@ fetch_remote_registry_tags() {
       ;;
     databricks)
       url="https://registry.hub.docker.com/v2/repositories/apache/spark/tags?page_size=100"
+      ;;
+    duckdb)
+      url="https://registry.hub.docker.com/v2/repositories/library/python/tags?page_size=100"
       ;;
     mssql)
       url="https://mcr.microsoft.com/v2/mssql/server/tags/list"
@@ -751,7 +778,9 @@ list_all_supported_engines_matrix() {
   printf "  %-14s %-22s %-12s %s\n" "timescaledb" "TimescaleDB TimeSeries" "5432" "latest-pg16 (default), latest-pg17"
   printf "  %-14s %-22s %-12s %s\n" "mssql" "Microsoft SQL Server" "1433" "2022-latest (default), 2019-latest"
   printf "  %-14s %-22s %-12s %s\n" "mongodb" "MongoDB Document NoSQL" "27017" "8.0, 7.0 (default), 6.0, 5.0"
-  printf "  %-14s %-22s %-12s %s\n" "redis" "Redis / Valkey Cache" "6379" "7-alpine (default), 7.4, 7.2, 6-alpine"
+  printf "  %-14s %-22s %-12s %s\n" "redis" "Redis Cache" "6379" "7-alpine (default), 7.4, 7.2, 6-alpine"
+  printf "  %-14s %-22s %-12s %s\n" "valkey" "Valkey Cache" "6380" "8-alpine (default), 8.0, 7.2-alpine"
+  printf "  %-14s %-22s %-12s %s\n" "libsql" "libSQL (Turso sqld)" "8089" "latest"
   printf "  %-14s %-22s %-12s %s\n" "clickhouse" "ClickHouse Columnar" "8123" "24.8 (default), 24.3-lts, 23.8-lts"
   printf "  %-14s %-22s %-12s %s\n" "cockroach" "CockroachDB SQL" "26257" "v24.2.0, v24.1.0, v23.2.0"
   printf "  %-14s %-22s %-12s %s\n" "oracle" "Oracle ADB Free" "1521" "latest (default), 23ai, 23.4-free"
@@ -783,6 +812,8 @@ get_engine_versions_json() {
     mssql)       default_major="2022-latest"; default_sub="2022-latest" ;;
     mongodb)     default_major="7.0"; default_sub="7.0" ;;
     redis)       default_major="7-alpine"; default_sub="7-alpine" ;;
+    valkey)      default_major="8-alpine"; default_sub="8-alpine" ;;
+    libsql)      default_major="latest"; default_sub="latest" ;;
     clickhouse)  default_major="24.8"; default_sub="24.8" ;;
     cockroach)   default_major="v24.2.0"; default_sub="v24.2.0" ;;
     oracle)      default_major="latest"; default_sub="latest" ;;

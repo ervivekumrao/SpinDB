@@ -38,7 +38,18 @@ jobs:
           done < <(find . -name "*.sh" -not -path "*/.git/*" -not -path "*/build*")
 
       - name: Validate Python syntax (Web Studio)
-        run: python3 -m py_compile studio/*.py tests/unit/*.py
+        run: python3 -m py_compile studio/*.py studio/engines/*.py tests/unit/*.py tests/e2e/*.py
+
+      - name: Run Ruff lint (blocking)
+        run: |
+          pip install --quiet ruff
+          ruff check studio tests/e2e
+
+      - name: Run Bandit security scan (advisory)
+        continue-on-error: true
+        run: |
+          pip install --quiet bandit
+          bandit -c pyproject.toml -r studio
 
       - name: Validate engine catalog and manifests
         run: |
@@ -48,7 +59,7 @@ jobs:
           from pathlib import Path
           catalog = json.loads(Path("config/engine-catalog.json").read_text())
           engines = catalog["engines"]
-          assert len(engines) == 16
+          assert len(engines) >= 18
           assert all(isinstance(v["defaultPort"], int) for v in engines.values())
           PY
 
@@ -63,12 +74,10 @@ jobs:
           done < <(find . \( -name "*.sh" -o -name "*.sql" -o -name "Dockerfile" -o -path "./bin/spinctl" -o -path "./studio/server.py" \) -not -path "*/.git/*" -not -path "*/build*")
           exit "${failed}"
 
-      - name: Run ShellCheck (blocking on errors)
-        run: shellcheck -S error -e SC1091 bin/spinctl lib/*.sh
-
-      - name: Run ShellCheck (advisory warnings)
-        continue-on-error: true
-        run: shellcheck -e SC1091 bin/spinctl lib/*.sh
+      - name: Run ShellCheck (blocking on warnings & errors)
+        run: |
+          mapfile -t files < <(find bin/spinctl lib scripts tests Database -type f \( -name "*.sh" -o -path "bin/spinctl" \) | sort)
+          shellcheck -S warning -x -e SC1091 "${files[@]}"
 
   unit-and-smoke:
     name: Unit & Smoke Tests
@@ -84,7 +93,7 @@ jobs:
           python-version: "3.12"
 
       - name: Ensure scripts are executable
-        run: chmod +x bin/spinctl tests/*.sh tests/unit/*.sh tests/integration/*.sh
+        run: chmod +x bin/spinctl scripts/*.sh tests/*.sh tests/unit/*.sh tests/integration/*.sh
 
       - name: Run pre-flight check
         run: make preflight
@@ -113,6 +122,12 @@ jobs:
       - name: Run smoke tests
         run: make test-smoke
 
+      - name: Run Studio Playwright E2E smoke test (advisory)
+        continue-on-error: true
+        run: |
+          pip install --quiet playwright && python3 -m playwright install chromium
+          python3 tests/e2e/studio_playwright_smoke.py
+
   integration:
     name: Live Container & Concurrency Integration Tests
     needs: unit-and-smoke
@@ -139,7 +154,7 @@ jobs:
           sudo apt-get install -y podman
 
       - name: Ensure scripts are executable
-        run: chmod +x bin/spinctl tests/*.sh tests/unit/*.sh tests/integration/*.sh
+        run: chmod +x bin/spinctl scripts/*.sh tests/*.sh tests/unit/*.sh tests/integration/*.sh
 
       - name: Verify container runtime preflight
         run: |
@@ -147,6 +162,9 @@ jobs:
 
       - name: Run enterprise live integration tests
         run: timeout 180 ./tests/integration/enterprise_live_test.sh
+
+      - name: Run new-features live integration tests
+        run: timeout 240 ./tests/integration/new_features_live_test.sh
 
       - name: Run high-concurrency production tests
         run: timeout 240 ./tests/integration/high_concurrency_production_test.sh

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2024-2026 Vivek Umrao and SpinDB contributors.
+
+[project]
+name = "spindb-studio"
+version = "1.0.0"
+description = "SpinDB Web Studio, MCP server, and tooling"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[tool.bandit]
+targets = ["studio"]
+skips = ["B101", "B404", "B603", "B607"]
